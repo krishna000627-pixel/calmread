@@ -606,54 +606,57 @@ fun ReaderScreen(
         )
     }
 
-    highlightTarget?.let { block ->
-        val existing = highlightMap[block.index]
-        var noteText by remember(block.index) { mutableStateOf(existing?.note.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { highlightTarget = null },
-            title = { Text(if (existing == null) "Highlight & Note" else "Edit Highlight") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "\"${block.text.take(180)}${if (block.text.length > 180) "…" else ""}\"",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = noteText,
-                        onValueChange = { noteText = it },
-                        label = { Text("Personal note (optional)") },
-                        placeholder = { Text("Key takeaway or citation thought…") },
-                        minLines = 2,
-                        maxLines = 4
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    haptics?.confirm()
-                    onSaveHighlight(article, block.index, block.text, noteText)
-                    highlightTarget = null
-                }) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                Row {
-                    if (existing != null) {
-                        TextButton(onClick = {
-                            haptics?.reject()
-                            onDeleteHighlight(existing.id)
-                            highlightTarget = null
-                        }) {
-                            Text("Remove")
+    val currentArticle = article
+    if (currentArticle != null) {
+        highlightTarget?.let { block ->
+            val existing = highlightMap[block.index]
+            var noteText by remember(block.index) { mutableStateOf(existing?.note.orEmpty()) }
+            AlertDialog(
+                onDismissRequest = { highlightTarget = null },
+                title = { Text(if (existing == null) "Highlight & Note" else "Edit Highlight") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "\"${block.text.take(180)}${if (block.text.length > 180) "…" else ""}\"",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = noteText,
+                            onValueChange = { noteText = it },
+                            label = { Text("Personal note (optional)") },
+                            placeholder = { Text("Key takeaway or citation thought…") },
+                            minLines = 2,
+                            maxLines = 4
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        haptics?.confirm()
+                        onSaveHighlight(currentArticle, block.index, block.text, noteText)
+                        highlightTarget = null
+                    }) {
+                        Text("Save")
+                    }
+                },
+                dismissButton = {
+                    Row {
+                        if (existing != null) {
+                            TextButton(onClick = {
+                                haptics?.reject()
+                                onDeleteHighlight(existing.id)
+                                highlightTarget = null
+                            }) {
+                                Text("Remove")
+                            }
+                        }
+                        TextButton(onClick = { highlightTarget = null }) {
+                            Text("Cancel")
                         }
                     }
-                    TextButton(onClick = { highlightTarget = null }) {
-                        Text("Cancel")
-                    }
                 }
-            }
-        )
+            )
+        }
     }
 }
