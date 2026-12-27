@@ -378,6 +378,7 @@ fun CalmReadNavHost(viewModel: CalmReadViewModel) {
                     WebViewerScreen(
                         url = rawUrl,
                         title = rawTitle,
+                        themeMode = prefs.readerTheme,
                         onBack = { navController.popBackStack() }
                     )
                 }

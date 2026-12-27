@@ -3,11 +3,19 @@ package com.calmread.app.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,33 +41,52 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.calmread.app.domain.model.ReaderThemeMode
 import com.calmread.app.ui.components.CalmDivider
 import com.calmread.app.ui.components.LocalCalmHaptics
+import com.calmread.app.ui.components.ReaderBodySkeleton
+import com.calmread.app.ui.theme.LocalCalmReadExtras
 import java.net.URI
 
 /**
- * Calm built-in WebView viewer for external research DOI links, Hacker News threads,
- * and JS-heavy articles that block direct readability scraping.
+ * Theme-matched built-in WebView viewer for external links & papers.
+ * - Matches Paper / Sepia / Night / E-Ink background immediately (no white flash!)
+ * - Enables Android WebView Algorithmic Darkening / Force Dark in Night mode
+ * - Applies gentle CSS color-scheme / sepia / grayscale styling for visual harmony
+ * - Shows a calm skeleton veil until initial page pixels arrive
+ * - If a site asks for human verification (e.g., Cloudflare), user can complete it
+ *   directly in the visible page or tap Open in Browser.
  */
 @SuppressLint("SetJavaScriptEnabled")
+@Suppress("DEPRECATION")
 @Composable
 fun WebViewerScreen(
     url: String,
     title: String,
+    themeMode: ReaderThemeMode,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val haptics = LocalCalmHaptics.current
+    val extras = LocalCalmReadExtras.current
+
     var loadProgress by remember { mutableIntStateOf(0) }
+    var pageReady by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
     val hostLabel = remember(url) {
         runCatching { URI(url).host?.removePrefix("www.") ?: url }.getOrDefault(url)
     }
+    val surfaceArgb = MaterialTheme.colorScheme.background.toArgb()
+    val isNight = extras.isDark
+    val isSepia = themeMode == ReaderThemeMode.SEPIA
+    val isEInk = extras.isEInk
 
     Column(
         modifier = Modifier
@@ -100,7 +127,11 @@ fun WebViewerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = { haptics?.tick(); webViewRef?.reload() }) {
+            IconButton(onClick = {
+                haptics?.tick()
+                pageReady = false
+                webViewRef?.reload()
+            }) {
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
                     contentDescription = "Reload",
@@ -133,37 +164,124 @@ fun WebViewerScreen(
             CalmDivider()
         }
 
-        AndroidView(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.loadWithOverviewMode = true
-                    settings.useWideViewPort = true
-                    settings.builtInZoomControls = true
-                    settings.displayZoomControls = false
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean = false
+                .weight(1f)
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        setBackgroundColor(surfaceArgb)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.loadWithOverviewMode = true
+                        settings.useWideViewPort = true
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+
+                        // Match active CalmRead theme natively inside WebView
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            settings.isAlgorithmicDarkeningAllowed = isNight
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            settings.forceDark = if (isNight) {
+                                WebSettings.FORCE_DARK_ON
+                            } else {
+                                WebSettings.FORCE_DARK_OFF
+                            }
+                        }
+
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean = false
+
+                            override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                                super.onPageFinished(view, loadedUrl)
+                                view?.let { injectThemeStyle(it, isNight, isSepia, isEInk) }
+                                pageReady = true
+                            }
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = newProgress
+                                if (newProgress >= 35) pageReady = true
+                            }
+                        }
+                        loadUrl(url)
+                        webViewRef = this
                     }
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            loadProgress = newProgress
+                },
+                update = { view ->
+                    view.setBackgroundColor(surfaceArgb)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        view.settings.isAlgorithmicDarkeningAllowed = isNight
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        view.settings.forceDark = if (isNight) {
+                            WebSettings.FORCE_DARK_ON
+                        } else {
+                            WebSettings.FORCE_DARK_OFF
                         }
                     }
-                    loadUrl(url)
-                    webViewRef = this
+                },
+                onRelease = { view ->
+                    view.stopLoading()
+                    view.destroy()
                 }
-            },
-            onRelease = { view ->
-                view.stopLoading()
-                view.destroy()
+            )
+
+            // Calm themed loading cover (prevents blinding white flash on open)
+            AnimatedVisibility(
+                visible = !pageReady,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(if (isEInk) 0 else 260))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    Text(
+                        text = "Opening $hostLabel…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    ReaderBodySkeleton()
+                    ReaderBodySkeleton()
+                }
             }
-        )
+        }
     }
+}
+
+private fun injectThemeStyle(
+    webView: WebView,
+    isNight: Boolean,
+    isSepia: Boolean,
+    isEInk: Boolean
+) {
+    val css = when {
+        isNight -> ":root { color-scheme: dark !important; } body { background-color: #111315 !important; color: #ECEAE4 !important; } a { color: #88B9AC !important; }"
+        isSepia -> "html { filter: sepia(0.32) contrast(0.96) !important; background-color: #F4ECDC !important; }"
+        isEInk -> "html { filter: grayscale(1) contrast(1.18) !important; background-color: #FFFFFF !important; }"
+        else -> ""
+    }
+    if (css.isBlank()) return
+    val js = """
+        (function() {
+            var id = 'calmread-theme-style';
+            var existing = document.getElementById(id);
+            if (existing) existing.remove();
+            var style = document.createElement('style');
+            style.id = id;
+            style.innerHTML = ${"\""}$css${"\""};
+            document.head && document.head.appendChild(style);
+        })();
+    """.trimIndent()
+    webView.evaluateJavascript(js, null)
 }

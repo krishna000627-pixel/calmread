@@ -85,7 +85,21 @@ class PreferencesStore(private val context: Context) {
         context.calmReadDataStore.edit { it[Keys.START_SCREEN] = screen.name }
     }
 
+    private val bootPrefs by lazy {
+        context.getSharedPreferences("calmread_boot_theme", Context.MODE_PRIVATE)
+    }
+
+    /**
+     * Synchronous theme lookup used on cold launch (frame 0) to eliminate any
+     * white -> dark flash after force-stop or process restart.
+     */
+    fun getCachedThemeMode(): ReaderThemeMode {
+        val raw = bootPrefs.getString("theme_mode", null) ?: return ReaderThemeMode.LIGHT
+        return runCatching { ReaderThemeMode.valueOf(raw) }.getOrDefault(ReaderThemeMode.LIGHT)
+    }
+
     suspend fun setReaderTheme(mode: ReaderThemeMode) {
+        bootPrefs.edit().putString("theme_mode", mode.name).apply()
         context.calmReadDataStore.edit { it[Keys.READER_THEME] = mode.name }
     }
 
