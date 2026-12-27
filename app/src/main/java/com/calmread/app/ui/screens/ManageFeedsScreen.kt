@@ -1,6 +1,8 @@
 package com.calmread.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +59,7 @@ import com.calmread.app.ui.components.TagPill
 import com.calmread.app.ui.components.calmCardBorder
 import com.calmread.app.ui.components.formatRelativeTime
 import com.calmread.app.ui.theme.LocalCalmReadExtras
+import com.calmread.app.ui.theme.calmSwitchColors
 
 /**
  * Dedicated Settings sub-page allowing users to turn individual RSS feeds ON or OFF
@@ -276,7 +279,8 @@ fun ManageFeedsScreen(
                                             onCheckedChange = { enabled ->
                                                 if (enabled) haptics?.confirm() else haptics?.tick()
                                                 onToggleFeed(feed, enabled)
-                                            }
+                                            },
+                                            colors = calmSwitchColors()
                                         )
                                     }
                                     if (idx < folderFeeds.lastIndex) {
@@ -321,8 +325,11 @@ fun ManageFeedsScreen(
                         label = { Text("Custom name (optional)") },
                         singleLine = true
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        folders.take(3).forEach { f ->
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        folders.forEach { f ->
                             FilterChip(
                                 selected = folderId == f.id,
                                 onClick = { haptics?.tick(); folderId = f.id },

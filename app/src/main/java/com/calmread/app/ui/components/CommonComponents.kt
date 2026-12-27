@@ -254,6 +254,14 @@ fun buildSourceMonogram(sourceName: String): String {
         lower.startsWith("quanta") -> return "QM"
         lower.startsWith("the verge") -> return "TV"
         lower.startsWith("the conversation") -> return "TC"
+        lower.startsWith("bytebytego") -> return "BG"
+        lower.startsWith("one useful thing") -> return "OU"
+        lower.startsWith("experimental history") -> return "EH"
+        lower.startsWith("farnam") -> return "FS"
+        lower.startsWith("aeon") -> return "AE"
+        lower.startsWith("benedict") -> return "BE"
+        lower.startsWith("the diff") -> return "TD"
+        lower.startsWith("noema") -> return "NM"
     }
 
     // Strip parenthetical suffixes like "(Top Science)" or "(Business)"

@@ -39,10 +39,8 @@ class CalmReadRepository(
     val prefsFlow: Flow<UserPreferences> = preferences.preferencesFlow
 
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
-        if (db.folderDao().count() == 0) {
-            db.folderDao().upsertAll(SeedData.folders)
-        }
-        // Always ensure our curated free RSS catalog exists (ignore keeps user toggles intact)
+        // Ensure all curated folders & free RSS catalog exist (never overwrites user toggles)
+        db.folderDao().upsertAll(SeedData.folders)
         db.feedDao().insertAllIgnore(SeedData.feeds)
         db.articleDao().removeLegacyMockArticles()
     }

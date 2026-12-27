@@ -66,6 +66,7 @@ import com.calmread.app.ui.theme.LocalCalmReadExtras
 import com.calmread.app.ui.theme.NightBackground
 import com.calmread.app.ui.theme.PaperBackground
 import com.calmread.app.ui.theme.SepiaBackground
+import com.calmread.app.ui.theme.calmSwitchColors
 
 private enum class PickerDialog {
     START_SCREEN, LAYOUT, SORT, FONT, TRANSLATION_DIR, PRUNE_DAYS
@@ -206,7 +207,8 @@ fun SettingsScreen(
                                 onCheckedChange = { useSystem ->
                                     haptics?.tick()
                                     onThemeChange(if (useSystem) ReaderThemeMode.SYSTEM else ReaderThemeMode.LIGHT)
-                                }
+                                },
+                                colors = calmSwitchColors()
                             )
                         }
                     }
@@ -585,7 +587,11 @@ private fun SettingsSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = calmSwitchColors()
+        )
     }
 }
 

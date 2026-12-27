@@ -8,9 +8,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -49,11 +46,10 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val viewModel: CalmReadViewModel = viewModel()
-            val prefs by viewModel.prefs.collectAsStateWithLifecycle(initialValue = null)
-            var activeTheme by remember { mutableStateOf(cachedTheme) }
-            prefs?.let { activeTheme = it.readerTheme }
+            // ViewModel initializes prefs synchronously from bootPrefs mirror -> ZERO flash or mixed frame!
+            val prefs by viewModel.prefs.collectAsStateWithLifecycle()
 
-            CalmReadTheme(themeMode = activeTheme) {
+            CalmReadTheme(themeMode = prefs.readerTheme) {
                 CalmReadNavHost(viewModel = viewModel)
             }
         }

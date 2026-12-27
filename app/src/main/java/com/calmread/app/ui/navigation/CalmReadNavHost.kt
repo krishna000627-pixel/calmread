@@ -128,11 +128,9 @@ fun CalmReadNavHost(viewModel: CalmReadViewModel) {
     val startDestination = remember { prefs.startScreen.route }
 
     val animDuration = if (extras.isEInk) 0 else 240
-    val rootBgColor by animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.background,
-        animationSpec = tween(durationMillis = if (extras.isEInk) 0 else 200),
-        label = "root_bg"
-    )
+    // Switch root background atomically on the exact same frame as cards/text/icons
+    // so there is never a lagging white-cards-on-dark-background frame.
+    val rootBgColor = MaterialTheme.colorScheme.background
 
     CompositionLocalProvider(
         LocalCalmHaptics provides haptics,

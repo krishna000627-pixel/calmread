@@ -20,7 +20,8 @@ object SeedData {
     val folders = listOf(
         FolderEntity("business", "Business", "💼", 0xFF2D5A4CL),
         FolderEntity("tech", "Tech", "⌘", 0xFF2F5575L),
-        FolderEntity("research", "Research", "🔬", 0xFF6B4F43L)
+        FolderEntity("research", "Research", "🔬", 0xFF6B4F43L),
+        FolderEntity("knowledge", "Knowledge", "📚", 0xFF5A4E75L)
     )
 
     val feeds = listOf(
@@ -196,6 +197,104 @@ object SeedData {
             badgeColorHex = 0xFF5A4E44L,
             isEnabled = true,
             isResearchSource = true
+        ),
+
+        // Knowledge, Essays & Substack (100% Free Public Feeds)
+        FeedSourceEntity(
+            id = "f_bytebytego",
+            title = "ByteByteGo (Substack)",
+            description = "Visual essays on system design & software architecture",
+            url = "https://blog.bytebytego.com/feed",
+            folderId = "knowledge",
+            siteUrl = "https://blog.bytebytego.com",
+            lastSyncedAt = 0L,
+            badgeColorHex = 0xFF4F5D75L,
+            isEnabled = true,
+            isResearchSource = false
+        ),
+        FeedSourceEntity(
+            id = "f_oneusefulthing",
+            title = "One Useful Thing (Substack)",
+            description = "Ethan Mollick's clear essays on AI research & work",
+            url = "https://www.oneusefulthing.org/feed",
+            folderId = "knowledge",
+            siteUrl = "https://www.oneusefulthing.org",
+            lastSyncedAt = 0L,
+            badgeColorHex = 0xFF5A4E75L,
+            isEnabled = true,
+            isResearchSource = true
+        ),
+        FeedSourceEntity(
+            id = "f_experimental_history",
+            title = "Experimental History (Substack)",
+            description = "Witty, sharp essays on psychology & real science",
+            url = "https://www.experimental-history.com/feed",
+            folderId = "knowledge",
+            siteUrl = "https://www.experimental-history.com",
+            lastSyncedAt = 0L,
+            badgeColorHex = 0xFF7B5040L,
+            isEnabled = true,
+            isResearchSource = false
+        ),
+        FeedSourceEntity(
+            id = "f_farnam_street",
+            title = "Farnam Street",
+            description = "Mental models, clear thinking & timeless wisdom",
+            url = "https://fs.blog/feed/",
+            folderId = "knowledge",
+            siteUrl = "https://fs.blog",
+            lastSyncedAt = 0L,
+            badgeColorHex = 0xFF3E6B5EL,
+            isEnabled = true,
+            isResearchSource = false
+        ),
+        FeedSourceEntity(
+            id = "f_aeon",
+            title = "Aeon Essays",
+            description = "Thoughtful long-form essays on science & philosophy",
+            url = "https://aeon.co/feed.rss",
+            folderId = "knowledge",
+            siteUrl = "https://aeon.co",
+            lastSyncedAt = 0L,
+            badgeColorHex = 0xFF6D4C6BL,
+            isEnabled = true,
+            isResearchSource = false
+        ),
+        FeedSourceEntity(
+            id = "f_ben_evans",
+            title = "Benedict Evans",
+            description = "Weekly essays on tech strategy & big shifts",
+            url = "https://www.ben-evans.com/benedictevans?format=rss",
+            folderId = "knowledge",
+            siteUrl = "https://www.ben-evans.com",
+            lastSyncedAt = 0L,
+            badgeColorHex = 0xFF2F5575L,
+            isEnabled = false,
+            isResearchSource = false
+        ),
+        FeedSourceEntity(
+            id = "f_the_diff",
+            title = "The Diff (Substack)",
+            description = "Inflections in finance, startups & technology",
+            url = "https://www.thediff.co/feed",
+            folderId = "knowledge",
+            siteUrl = "https://www.thediff.co",
+            lastSyncedAt = 0L,
+            badgeColorHex = 0xFF2D5A4CL,
+            isEnabled = false,
+            isResearchSource = false
+        ),
+        FeedSourceEntity(
+            id = "f_noema",
+            title = "Noema Magazine",
+            description = "Essays on science, geopolitics & emerging tech",
+            url = "https://www.noemamag.com/feed/",
+            folderId = "knowledge",
+            siteUrl = "https://www.noemamag.com",
+            lastSyncedAt = 0L,
+            badgeColorHex = 0xFF4F4A3EL,
+            isEnabled = false,
+            isResearchSource = false
         )
     )
 }

@@ -54,7 +54,7 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
     val prefs: StateFlow<UserPreferences> = repository.prefsFlow.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        UserPreferences()
+        UserPreferences(readerTheme = repository.preferences.getCachedThemeMode())
     )
 
     val folders: StateFlow<List<Folder>> = repository.foldersFlow.stateIn(
@@ -165,6 +165,9 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
+            // Sync DataStore theme -> synchronous bootPrefs mirror for upgrades from older versions
+            val loadedPrefs = repository.prefsFlow.first()
+            repository.preferences.cacheThemeModeSync(loadedPrefs.readerTheme)
             val currentArticles = repository.articlesFlow.first()
             if (currentArticles.isEmpty()) {
                 refreshFeeds(silent = false)

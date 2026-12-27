@@ -98,8 +98,12 @@ class PreferencesStore(private val context: Context) {
         return runCatching { ReaderThemeMode.valueOf(raw) }.getOrDefault(ReaderThemeMode.LIGHT)
     }
 
-    suspend fun setReaderTheme(mode: ReaderThemeMode) {
+    fun cacheThemeModeSync(mode: ReaderThemeMode) {
         bootPrefs.edit().putString("theme_mode", mode.name).apply()
+    }
+
+    suspend fun setReaderTheme(mode: ReaderThemeMode) {
+        cacheThemeModeSync(mode)
         context.calmReadDataStore.edit { it[Keys.READER_THEME] = mode.name }
     }
 

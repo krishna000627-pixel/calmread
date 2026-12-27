@@ -2,6 +2,8 @@ package com.calmread.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -331,8 +333,11 @@ private fun AddFeedDialog(
                     singleLine = true
                 )
                 Text("Folder", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    folders.take(3).forEach { f ->
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    folders.forEach { f ->
                         FilterChip(
                             selected = folderId == f.id,
                             onClick = { folderId = f.id },
