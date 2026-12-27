@@ -3,6 +3,9 @@ package com.calmread.app.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.OpenInBrowser
@@ -72,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -194,11 +199,49 @@ fun ReaderScreen(
             }
     }
 
-    val progress by remember {
+    val rawProgress by remember {
         derivedStateOf {
-            val total = (article?.paragraphs?.size ?: 1) + 2
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            ((lastVisible + 1).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            if (totalItems <= 0) {
+                0f
+            } else if (!listState.canScrollForward && listState.canScrollBackward) {
+                // Reached the very bottom of a scrollable article
+                1f
+            } else if (!listState.canScrollForward && !listState.canScrollBackward) {
+                // Entire short summary fits on screen without scrolling
+                1f
+            } else {
+                val visible = layoutInfo.visibleItemsInfo
+                val first = visible.firstOrNull()
+                if (first == null || first.size <= 0) {
+                    0f
+                } else {
+                    val avgItemSize = visible.sumOf { it.size }.toFloat() / visible.size.coerceAtLeast(1)
+                    val estimatedContentPx = (avgItemSize * totalItems).coerceAtLeast(1f)
+                    val viewportPx = layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                    val maxScrollPx = (estimatedContentPx - viewportPx).coerceAtLeast(1f)
+                    val currentScrollPx = (first.index * avgItemSize) + listState.firstVisibleItemScrollOffset
+                    (currentScrollPx / maxScrollPx).coerceIn(0f, 0.99f)
+                }
+            }
+        }
+    }
+
+    val progress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = if (extras.isEInk) tween(0)
+        else spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "reader_progress"
+    )
+
+    val pctInt = (progress * 100f).toInt().coerceIn(0, 100)
+    val isFinished = pctInt >= 100
+    var celebratedFinish by remember(article?.id) { mutableStateOf(false) }
+    LaunchedEffect(isFinished, listState.canScrollBackward) {
+        if (isFinished && listState.canScrollBackward && !celebratedFinish) {
+            celebratedFinish = true
+            haptics?.confirm()
         }
     }
 
@@ -263,14 +306,16 @@ fun ReaderScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Subtle reading progress bar
+            // Silky live reading progress line (works together with header % badge)
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (extras.isEInk) 2.dp else 2.5.dp),
+                    .height(if (extras.isEInk) 2.5.dp else 3.5.dp),
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = extras.hairline.copy(alpha = 0.35f)
+                trackColor = if (extras.isEInk) extras.hairline.copy(alpha = 0.25f)
+                else MaterialTheme.colorScheme.surfaceVariant,
+                strokeCap = StrokeCap.Round
             )
 
             // Clean minimal header bar (NO EN/HI toggle button!)
@@ -278,7 +323,8 @@ fun ReaderScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 IconButton(onClick = { haptics?.tick(); onBack() }) {
                     Icon(
@@ -294,14 +340,34 @@ fun ReaderScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (article.isResearchPaper) {
-                    TagPill("PAPER", emphasized = true, modifier = Modifier.padding(end = 10.dp))
-                } else if (progress > 0.05f) {
-                    Text(
-                        text = "${(progress * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(end = 12.dp)
-                    )
+                    TagPill("PAPER", emphasized = true)
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isFinished) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (extras.isEInk) 1f else 0.85f),
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        if (isFinished) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Completed",
+                                modifier = Modifier.size(13.dp),
+                                tint = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                        Text(
+                            text = "$pctInt%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isFinished) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
