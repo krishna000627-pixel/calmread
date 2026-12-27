@@ -1,5 +1,6 @@
 package com.calmread.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,13 +41,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.calmread.app.domain.model.Article
 import com.calmread.app.domain.model.StoryCluster
 import com.calmread.app.ui.components.CalmDivider
+import com.calmread.app.ui.components.LocalCalmHaptics
 import com.calmread.app.ui.components.TagPill
-import com.calmread.app.ui.components.calmCardBorder
+import com.calmread.app.ui.components.formatCleanSubtitle
 import com.calmread.app.ui.components.formatTimelineDate
 import com.calmread.app.ui.theme.LocalCalmReadExtras
 
@@ -60,6 +64,7 @@ fun StoryTimelineScreen(
     onMarkAllRead: () -> Unit
 ) {
     val extras = LocalCalmReadExtras.current
+    val haptics = LocalCalmHaptics.current
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -69,26 +74,32 @@ fun StoryTimelineScreen(
                     containerColor = MaterialTheme.colorScheme.background
                 ),
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    IconButton(onClick = { haptics?.tick(); onBack() }) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
                     }
                 },
                 title = {
                     Text(
                         text = "Story Timeline",
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 },
                 actions = {
                     if (cluster != null && cluster.unreadCount > 0) {
-                        TextButton(onClick = onMarkAllRead) {
+                        TextButton(onClick = { haptics?.confirm(); onMarkAllRead() }) {
                             Icon(
                                 Icons.Outlined.CheckCircle,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("Mark read")
+                            Text("Mark read", color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -102,7 +113,7 @@ fun StoryTimelineScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Timeline not found.")
+                Text("Timeline not found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             return@Scaffold
         }
@@ -113,7 +124,7 @@ fun StoryTimelineScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             item(key = "header") {
@@ -121,7 +132,7 @@ fun StoryTimelineScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TagPill("${cluster.sourceCount} sources", emphasized = true)
                         TagPill(cluster.categoryTag)
-                        TagPill("${ordered.size} reports")
+                        TagPill("${ordered.size} updates")
                     }
                     Text(
                         text = cluster.title,
@@ -133,7 +144,7 @@ fun StoryTimelineScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     CalmDivider()
                     Spacer(Modifier.height(14.dp))
                     Text(
@@ -147,31 +158,36 @@ fun StoryTimelineScreen(
 
             itemsIndexed(ordered, key = { _, a -> a.id }) { idx, article ->
                 val isLast = idx == ordered.lastIndex
+                val isLatest = isLast
+                val dotColor = when {
+                    extras.isEInk -> Color.Black
+                    extras.isDark -> lerp(Color(article.sourceAccentHex), Color.White, 0.35f)
+                    else -> Color(article.sourceAccentHex)
+                }
+                val cleanSummary = formatCleanSubtitle(article.subtitle)
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Min)
                 ) {
-                    // Chronological vertical timeline rail
+                    // Clean chronological vertical timeline rail
                     Column(
-                        modifier = Modifier.width(28.dp),
+                        modifier = Modifier.width(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             modifier = Modifier
-                                .padding(top = 6.dp)
-                                .size(14.dp)
+                                .padding(top = 18.dp)
+                                .size(if (isLatest) 12.dp else 9.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (extras.isEInk) Color.Black
-                                    else Color(article.sourceAccentHex)
-                                )
+                                .background(dotColor)
                                 .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
                         )
                         if (!isLast) {
                             Box(
                                 modifier = Modifier
-                                    .width(if (extras.isEInk) 1.5.dp else 2.dp)
+                                    .width(if (extras.isEInk) 1.5.dp else 1.5.dp)
                                     .fillMaxHeight()
                                     .background(extras.hairline)
                             )
@@ -180,84 +196,105 @@ fun StoryTimelineScreen(
 
                     Spacer(Modifier.width(10.dp))
 
-                    Column(
+                    // Calm, uncluttered buttery timeline box (tap directly opens Reader, zero redirect vibe)
+                    Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(bottom = if (isLast) 24.dp else 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = formatTimelineDate(article.publishedAt).uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            .padding(bottom = if (isLast) 28.dp else 14.dp)
+                            .clickable {
+                                haptics?.tap()
+                                onOpenArticle(article)
+                            },
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isLatest && !extras.isEInk) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (extras.isDark) 0.28f else 0.42f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = if (extras.isEInk) 1.dp else if (isLatest) 1.dp else 0.75.dp,
+                            color = when {
+                                extras.isEInk -> Color.Black
+                                isLatest -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                else -> extras.hairline
+                            }
                         )
-
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenArticle(article) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = calmCardBorder()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
+                                    TagPill(
+                                        label = if (isLatest) "LATEST" else "UPDATE ${idx + 1}",
+                                        emphasized = isLatest
+                                    )
                                     Text(
                                         text = article.sourceName,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = if (extras.isEInk) Color.Black
-                                        else Color(article.sourceAccentHex)
-                                    )
-                                    Text(
-                                        text = if (article.isRead) "Read" else "${article.readingMinutes} min",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = dotColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-
                                 Text(
-                                    text = article.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = if (article.isRead) MaterialTheme.colorScheme.onSurfaceVariant
-                                    else MaterialTheme.colorScheme.onSurface
-                                )
-
-                                Text(
-                                    text = article.subtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = if (article.isRead) "Read" else "${article.readingMinutes}m",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            Text(
+                                text = article.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (article.isRead) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            if (cleanSummary.isNotBlank()) {
+                                Text(
+                                    text = cleanSummary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = formatTimelineDate(article.publishedAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                IconButton(
+                                    onClick = {
+                                        haptics?.tick()
+                                        onQuickTake(article)
+                                    },
+                                    modifier = Modifier.size(30.dp)
                                 ) {
-                                    Text(
-                                        text = "Tap to read clean article →",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = "Quick Take",
+                                        modifier = Modifier.size(17.dp),
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
-                                    IconButton(
-                                        onClick = { onQuickTake(article) },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AutoAwesome,
-                                            contentDescription = "Quick Take",
-                                            modifier = Modifier.size(17.dp),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
                                 }
                             }
                         }

@@ -55,6 +55,26 @@ fun formatTimelineDate(timestampMs: Long): String =
 fun formatEditionDate(): String =
     SimpleDateFormat("EEEE, MMMM d", Locale.ENGLISH).format(Date())
 
+/**
+ * Strips raw Hacker News RSS boilerplate ("Article URL: ... Comments URL: ... Points: ...")
+ * so cards, timelines, and reader previews always show calm readable metadata.
+ */
+fun formatCleanSubtitle(raw: String): String {
+    if (!raw.contains("Article URL:", ignoreCase = true) &&
+        !raw.contains("Comments URL:", ignoreCase = true)
+    ) return raw
+
+    val url = Regex("https?://\\S+").find(raw)?.value
+    val host = url?.let { runCatching { java.net.URI(it).host?.removePrefix("www.") }.getOrNull() }
+    val pts = Regex("Points:\\s*(\\d+)", RegexOption.IGNORE_CASE).find(raw)?.groupValues?.getOrNull(1)
+    val cmts = Regex("Comments:\\s*(\\d+)", RegexOption.IGNORE_CASE).find(raw)?.groupValues?.getOrNull(1)
+    return listOfNotNull(
+        host,
+        pts?.let { "$it pts" },
+        cmts?.let { "$it comments" }
+    ).joinToString(" · ").ifBlank { "Community research link" }
+}
+
 @Composable
 fun CalmDivider(modifier: Modifier = Modifier) {
     val extras = LocalCalmReadExtras.current
