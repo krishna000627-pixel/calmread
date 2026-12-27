@@ -1,0 +1,115 @@
+package com.calmread.app.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.calmread.app.domain.model.FeedLayout
+import com.calmread.app.domain.model.ReaderFont
+import com.calmread.app.domain.model.ReaderThemeMode
+import com.calmread.app.domain.model.SortRule
+import com.calmread.app.domain.model.StartScreen
+import com.calmread.app.domain.model.TranslationDirection
+import com.calmread.app.domain.model.UserPreferences
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.calmReadDataStore: DataStore<Preferences> by preferencesDataStore(name = "calmread_prefs")
+
+class PreferencesStore(private val context: Context) {
+
+    private object Keys {
+        val FEED_LAYOUT = stringPreferencesKey("feed_layout")
+        val SORT_RULE = stringPreferencesKey("sort_rule")
+        val START_SCREEN = stringPreferencesKey("start_screen")
+        val READER_THEME = stringPreferencesKey("reader_theme")
+        val READER_FONT = stringPreferencesKey("reader_font")
+        val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
+        val LINE_HEIGHT = floatPreferencesKey("line_height_multiplier")
+        val MARGIN_DP = floatPreferencesKey("margin_horizontal_dp")
+        val TRANSLATION_DIR = stringPreferencesKey("translation_direction")
+        val SHOW_QUICK_TAKE_HINTS = booleanPreferencesKey("show_quick_take_hints")
+        val PINNED_FOLDER_ID = stringPreferencesKey("pinned_folder_id")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = context.calmReadDataStore.data.map { prefs ->
+        UserPreferences(
+            feedLayout = runCatching {
+                FeedLayout.valueOf(prefs[Keys.FEED_LAYOUT] ?: FeedLayout.CARD.name)
+            }.getOrDefault(FeedLayout.CARD),
+            sortRule = runCatching {
+                SortRule.valueOf(prefs[Keys.SORT_RULE] ?: SortRule.TIMELINE.name)
+            }.getOrDefault(SortRule.TIMELINE),
+            startScreen = runCatching {
+                StartScreen.valueOf(prefs[Keys.START_SCREEN] ?: StartScreen.TODAY.name)
+            }.getOrDefault(StartScreen.TODAY),
+            readerTheme = runCatching {
+                ReaderThemeMode.valueOf(prefs[Keys.READER_THEME] ?: ReaderThemeMode.LIGHT.name)
+            }.getOrDefault(ReaderThemeMode.LIGHT),
+            readerFont = runCatching {
+                ReaderFont.valueOf(prefs[Keys.READER_FONT] ?: ReaderFont.SERIF.name)
+            }.getOrDefault(ReaderFont.SERIF),
+            fontSizeSp = prefs[Keys.FONT_SIZE_SP] ?: 18f,
+            lineHeightMultiplier = prefs[Keys.LINE_HEIGHT] ?: 1.65f,
+            marginHorizontalDp = prefs[Keys.MARGIN_DP] ?: 22f,
+            translationDirection = runCatching {
+                TranslationDirection.valueOf(
+                    prefs[Keys.TRANSLATION_DIR] ?: TranslationDirection.EN_TO_HI.name
+                )
+            }.getOrDefault(TranslationDirection.EN_TO_HI),
+            showQuickTakeHints = prefs[Keys.SHOW_QUICK_TAKE_HINTS] ?: true,
+            pinnedFolderId = prefs[Keys.PINNED_FOLDER_ID]
+        )
+    }
+
+    suspend fun setFeedLayout(layout: FeedLayout) {
+        context.calmReadDataStore.edit { it[Keys.FEED_LAYOUT] = layout.name }
+    }
+
+    suspend fun setSortRule(rule: SortRule) {
+        context.calmReadDataStore.edit { it[Keys.SORT_RULE] = rule.name }
+    }
+
+    suspend fun setStartScreen(screen: StartScreen) {
+        context.calmReadDataStore.edit { it[Keys.START_SCREEN] = screen.name }
+    }
+
+    suspend fun setReaderTheme(mode: ReaderThemeMode) {
+        context.calmReadDataStore.edit { it[Keys.READER_THEME] = mode.name }
+    }
+
+    suspend fun setReaderFont(font: ReaderFont) {
+        context.calmReadDataStore.edit { it[Keys.READER_FONT] = font.name }
+    }
+
+    suspend fun setFontSize(sizeSp: Float) {
+        context.calmReadDataStore.edit { it[Keys.FONT_SIZE_SP] = sizeSp.coerceIn(14f, 26f) }
+    }
+
+    suspend fun setLineHeight(multiplier: Float) {
+        context.calmReadDataStore.edit { it[Keys.LINE_HEIGHT] = multiplier.coerceIn(1.35f, 2.0f) }
+    }
+
+    suspend fun setHorizontalMargin(marginDp: Float) {
+        context.calmReadDataStore.edit { it[Keys.MARGIN_DP] = marginDp.coerceIn(12f, 36f) }
+    }
+
+    suspend fun setTranslationDirection(direction: TranslationDirection) {
+        context.calmReadDataStore.edit { it[Keys.TRANSLATION_DIR] = direction.name }
+    }
+
+    suspend fun setShowQuickTakeHints(show: Boolean) {
+        context.calmReadDataStore.edit { it[Keys.SHOW_QUICK_TAKE_HINTS] = show }
+    }
+
+    suspend fun setPinnedFolderId(folderId: String?) {
+        context.calmReadDataStore.edit {
+            if (folderId == null) it.remove(Keys.PINNED_FOLDER_ID)
+            else it[Keys.PINNED_FOLDER_ID] = folderId
+        }
+    }
+}
