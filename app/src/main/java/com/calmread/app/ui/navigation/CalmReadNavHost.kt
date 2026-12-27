@@ -1,10 +1,12 @@
 package com.calmread.app.ui.navigation
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,11 +14,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Folder
@@ -119,9 +124,18 @@ fun CalmReadNavHost(viewModel: CalmReadViewModel) {
     val startDestination = remember { prefs.startScreen.route }
 
     val animDuration = if (extras.isEInk) 0 else 240
+    val rootBgColor by animateColorAsState(
+        targetValue = MaterialTheme.colorScheme.background,
+        animationSpec = tween(durationMillis = if (extras.isEInk) 0 else 200),
+        label = "root_bg"
+    )
 
     CompositionLocalProvider(LocalCalmHaptics provides haptics) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(rootBgColor)
+        ) {
             NavHost(
                 navController = navController,
                 startDestination = startDestination,
@@ -344,6 +358,29 @@ fun CalmReadNavHost(viewModel: CalmReadViewModel) {
                     .navigationBarsPadding()
                     .padding(bottom = if (showBottomBar) 88.dp else 78.dp, start = 20.dp, end = 20.dp)
             )
+
+            // Soft fade scrim behind floating pill nav so scrolled cards dissolve cleanly
+            if (showBottomBar) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .background(
+                            if (extras.isEInk) {
+                                Brush.verticalGradient(listOf(Color.Transparent, rootBgColor))
+                            } else {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        rootBgColor.copy(alpha = 0.82f),
+                                        rootBgColor
+                                    )
+                                )
+                            }
+                        )
+                )
+            }
 
             // Floating Pill Bottom Navigation Bar
             if (showBottomBar) {

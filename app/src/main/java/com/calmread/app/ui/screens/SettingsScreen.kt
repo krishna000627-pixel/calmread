@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -473,18 +474,29 @@ private fun SettingsGroupSurface(content: @Composable () -> Unit) {
 
 @Composable
 private fun SettingsIconBadge(icon: ImageVector, bgColor: Color, isEInk: Boolean) {
+    val extras = LocalCalmReadExtras.current
+    val containerColor = when {
+        isEInk -> Color(0xFFEEEEEE)
+        extras.isDark -> bgColor.copy(alpha = 0.28f)
+        else -> bgColor.copy(alpha = 0.14f)
+    }
+    val iconTint = when {
+        isEInk -> Color.Black
+        extras.isDark -> lerp(bgColor, Color.White, 0.58f)
+        else -> bgColor
+    }
     Box(
         modifier = Modifier
             .size(34.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (isEInk) Color(0xFFEEEEEE) else bgColor.copy(alpha = 0.14f)),
+            .background(containerColor),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            tint = if (isEInk) Color.Black else bgColor
+            tint = iconTint
         )
     }
 }
