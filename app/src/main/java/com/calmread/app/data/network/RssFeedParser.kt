@@ -199,12 +199,24 @@ class RssFeedParser(
                         if (itemImageUrl == null) {
                             itemImageUrl = extractFirstImage(richBody) ?: extractFirstImage(itemSummary)
                         }
-                        val paragraphs = extractParagraphs(richBody)
-                        val subtitle = cleanPlainText(itemSummary)
-                            .replace(Regex("^arXiv:\\S+\\s*Announce Type:[^.]*\\.?\\s*Abstract:\\s*", RegexOption.IGNORE_CASE), "")
-                            .ifBlank { paragraphs.firstOrNull().orEmpty() }
-                            .take(200)
-                        val finalLink = itemLink.ifBlank { fallbackUrl }
+                        val rawSummaryText = cleanPlainText(itemSummary)
+                        val hnClean = parseHackerNewsMeta(rawSummaryText)
+                        val paragraphs = if (hnClean != null) {
+                            listOfNotNull(
+                                hnClean.summaryLine,
+                                hnClean.commentsUrl?.let { "Discussion: $it" }
+                            )
+                        } else {
+                            extractParagraphs(richBody)
+                        }
+                        val subtitle = when {
+                            hnClean != null -> hnClean.summaryLine
+                            else -> rawSummaryText
+                                .replace(Regex("^arXiv:\\S+\\s*Announce Type:[^.]*\\.?\\s*Abstract:\\s*", RegexOption.IGNORE_CASE), "")
+                                .ifBlank { paragraphs.firstOrNull().orEmpty() }
+                                .take(200)
+                        }
+                        val finalLink = hnClean?.articleUrl ?: itemLink.ifBlank { fallbackUrl }
                         val id = stableHash("$finalLink|$cleanTitle")
 
                         items.add(
@@ -302,5 +314,40 @@ class RssFeedParser(
     private fun stableHash(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
         return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    private data class HnCleanMeta(
+        val articleUrl: String?,
+        val commentsUrl: String?,
+        val summaryLine: String
+    )
+
+    private fun parseHackerNewsMeta(summary: String): HnCleanMeta? {
+        if (!summary.contains("Article URL:", ignoreCase = true) ||
+            !summary.contains("Comments URL:", ignoreCase = true)
+        ) return null
+
+        val articleUrl = Regex("Article URL:\\s*(https?://\\S+)", RegexOption.IGNORE_CASE)
+            .find(summary)?.groupValues?.getOrNull(1)
+        val commentsUrl = Regex("Comments URL:\\s*(https?://\\S+)", RegexOption.IGNORE_CASE)
+            .find(summary)?.groupValues?.getOrNull(1)
+        val points = Regex("Points:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+            .find(summary)?.groupValues?.getOrNull(1)
+        val comments = Regex("Comments:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+            .find(summary)?.groupValues?.getOrNull(1)
+        val domain = articleUrl?.let { url ->
+            runCatching { java.net.URI(url).host?.removePrefix("www.") }.getOrNull()
+        }
+
+        val parts = buildList {
+            if (!domain.isNullOrBlank()) add(domain)
+            if (!points.isNullOrBlank()) add("$points pts")
+            if (!comments.isNullOrBlank()) add("$comments comments")
+        }
+        return HnCleanMeta(
+            articleUrl = articleUrl,
+            commentsUrl = commentsUrl,
+            summaryLine = if (parts.isNotEmpty()) parts.joinToString(" · ") else "Linked community story"
+        )
     }
 }

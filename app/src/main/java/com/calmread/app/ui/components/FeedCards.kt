@@ -302,8 +302,19 @@ fun ArticleCardView(
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val cleanSubtitle = if (article.subtitle.contains("Article URL:", ignoreCase = true)) {
+                        val url = Regex("https?://\\S+").find(article.subtitle)?.value
+                        val host = url?.let { runCatching { java.net.URI(it).host?.removePrefix("www.") }.getOrNull() }
+                        val pts = Regex("Points:\\s*(\\d+)", RegexOption.IGNORE_CASE).find(article.subtitle)?.groupValues?.getOrNull(1)
+                        val cmts = Regex("Comments:\\s*(\\d+)", RegexOption.IGNORE_CASE).find(article.subtitle)?.groupValues?.getOrNull(1)
+                        listOfNotNull(host, pts?.let { "$it pts" }, cmts?.let { "$it comments" })
+                            .joinToString(" · ")
+                            .ifBlank { "Tap to open in built-in viewer" }
+                    } else {
+                        article.subtitle
+                    }
                     Text(
-                        text = article.subtitle,
+                        text = cleanSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,

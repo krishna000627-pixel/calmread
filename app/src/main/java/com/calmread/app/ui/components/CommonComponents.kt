@@ -184,11 +184,7 @@ private fun MonogramTile(
 ) {
     val extras = LocalCalmReadExtras.current
     val base = if (extras.isEInk) Color(0xFFF3F3F3) else Color(paletteHex)
-    val monogram = sourceName.split(" ")
-        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
-        .take(2)
-        .joinToString("")
-        .ifBlank { "CR" }
+    val monogram = buildSourceMonogram(sourceName)
 
     Box(
         modifier = Modifier
@@ -208,4 +204,54 @@ private fun MonogramTile(
             letterSpacing = 1.sp
         )
     }
+}
+
+/**
+ * Generates clean 2-letter editorial monograms from feed names without ever picking
+ * punctuation such as '(' or '.'.
+ * Examples:
+ * - "ScienceDaily (Top Science)" -> "SD"
+ * - "TechCrunch" -> "TC"
+ * - "Phys.org" -> "PO"
+ * - "arXiv CS.AI" -> "AX"
+ * - "MIT News (Research)" -> "MN"
+ */
+fun buildSourceMonogram(sourceName: String): String {
+    val trimmed = sourceName.trim()
+    if (trimmed.isBlank()) return "CR"
+
+    val lower = trimmed.lowercase(Locale.ROOT)
+    when {
+        lower.startsWith("arxiv") -> return "AX"
+        lower.startsWith("bbc") -> return "BB"
+        lower.startsWith("npr") -> return "NP"
+        lower.startsWith("mit") -> return "MT"
+        lower.startsWith("phys") -> return "PO"
+        lower.startsWith("sciencedaily") -> return "SD"
+        lower.startsWith("techcrunch") -> return "TC"
+        lower.startsWith("hacker news") -> return "HN"
+        lower.startsWith("ars technica") -> return "AT"
+        lower.startsWith("quanta") -> return "QM"
+        lower.startsWith("the verge") -> return "TV"
+        lower.startsWith("the conversation") -> return "TC"
+    }
+
+    // Strip parenthetical suffixes like "(Top Science)" or "(Business)"
+    val cleaned = trimmed.replace(Regex("\\([^)]*\\)"), " ").trim()
+    val words = cleaned.split(Regex("[\\s._\\-/]+"))
+        .map { w -> w.filter { it.isLetterOrDigit() } }
+        .filter { it.isNotBlank() && it.lowercase(Locale.ROOT) !in setOf("the", "and", "of", "for", "news") }
+
+    if (words.size >= 2) {
+        return "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
+    }
+
+    val single = words.firstOrNull() ?: cleaned.filter { it.isLetterOrDigit() }
+    if (single.isBlank()) return "CR"
+
+    // CamelCase check (e.g., "TechCrunch" -> "TC", "ScienceDaily" -> "SD")
+    val upperChars = single.filterIndexed { idx, ch -> idx == 0 || ch.isUpperCase() }
+    if (upperChars.length >= 2) return upperChars.take(2).uppercase(Locale.ROOT)
+
+    return single.take(2).uppercase(Locale.ROOT)
 }

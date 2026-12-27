@@ -139,7 +139,8 @@ fun HomeScreen(
                 IconButton(onClick = { haptics?.tick(); showSearch = !showSearch }) {
                     Icon(
                         imageVector = if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
-                        contentDescription = "Search"
+                        contentDescription = "Search",
+                        tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
 
@@ -151,7 +152,8 @@ fun HomeScreen(
                                 FeedLayout.MAGAZINE -> Icons.Outlined.ViewQuilt
                                 FeedLayout.LIST -> Icons.AutoMirrored.Outlined.FormatListBulleted
                             },
-                            contentDescription = "Layout"
+                            contentDescription = "Layout",
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                     DropdownMenu(expanded = showLayoutMenu, onDismissRequest = { showLayoutMenu = false }) {
@@ -182,7 +184,11 @@ fun HomeScreen(
 
                 Box {
                     IconButton(onClick = { haptics?.tick(); showSortMenu = true }) {
-                        Icon(Icons.Outlined.SwapVert, contentDescription = "Sort")
+                        Icon(
+                            Icons.Outlined.SwapVert,
+                            contentDescription = "Sort",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
                     }
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                         SortRule.entries.forEach { rule ->

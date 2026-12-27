@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,9 +73,12 @@ import com.calmread.app.ui.screens.ReaderScreen
 import com.calmread.app.ui.screens.SavedScreen
 import com.calmread.app.ui.screens.SettingsScreen
 import com.calmread.app.ui.screens.StoryTimelineScreen
+import com.calmread.app.ui.screens.WebViewerScreen
 import com.calmread.app.ui.theme.LocalCalmReadExtras
 import com.calmread.app.ui.viewmodel.CalmReadViewModel
 import com.calmread.app.ui.viewmodel.FeedbackToast
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 private enum class TopTab(
     val route: String,
@@ -130,7 +134,10 @@ fun CalmReadNavHost(viewModel: CalmReadViewModel) {
         label = "root_bg"
     )
 
-    CompositionLocalProvider(LocalCalmHaptics provides haptics) {
+    CompositionLocalProvider(
+        LocalCalmHaptics provides haptics,
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -339,12 +346,39 @@ fun CalmReadNavHost(viewModel: CalmReadViewModel) {
                         onSaveHighlight = viewModel::saveHighlight,
                         onDeleteHighlight = viewModel::deleteHighlight,
                         onExportEpub = { art, includeHi -> viewModel.exportEpub(context, art, includeHi) },
+                        onOpenInViewer = { rawUrl, title ->
+                            val encUrl = URLEncoder.encode(rawUrl, Charsets.UTF_8.name())
+                            val encTitle = URLEncoder.encode(title.take(60), Charsets.UTF_8.name())
+                            navController.navigate("viewer?url=$encUrl&title=$encTitle")
+                        },
                         onThemeChange = viewModel::setReaderTheme,
                         onFontChange = viewModel::setReaderFont,
                         onFontSizeChange = viewModel::setFontSize,
                         onLineHeightChange = viewModel::setLineHeight,
                         onMarginChange = viewModel::setHorizontalMargin,
                         onTranslationDirChange = viewModel::setTranslationDirection
+                    )
+                }
+
+                composable(
+                    route = "viewer?url={url}&title={title}",
+                    arguments = listOf(
+                        navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("title") { type = NavType.StringType; defaultValue = "" }
+                    ),
+                    enterTransition = {
+                        slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(animDuration)) + fadeIn(tween(animDuration))
+                    },
+                    popExitTransition = {
+                        slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration)) + fadeOut(tween(animDuration))
+                    }
+                ) { backStackEntry ->
+                    val rawUrl = URLDecoder.decode(backStackEntry.arguments?.getString("url").orEmpty(), Charsets.UTF_8.name())
+                    val rawTitle = URLDecoder.decode(backStackEntry.arguments?.getString("title").orEmpty(), Charsets.UTF_8.name())
+                    WebViewerScreen(
+                        url = rawUrl,
+                        title = rawTitle,
+                        onBack = { navController.popBackStack() }
                     )
                 }
             }

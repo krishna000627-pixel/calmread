@@ -18,12 +18,15 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +70,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
@@ -120,6 +124,7 @@ fun ReaderScreen(
     onSaveHighlight: (Article, Int, String, String) -> Unit,
     onDeleteHighlight: (String) -> Unit,
     onExportEpub: (Article, Boolean) -> Unit,
+    onOpenInViewer: (String, String) -> Unit,
     onThemeChange: (ReaderThemeMode) -> Unit,
     onFontChange: (ReaderFont) -> Unit,
     onFontSizeChange: (Float) -> Unit,
@@ -147,11 +152,18 @@ fun ReaderScreen(
 
     val highlightMap = remember(highlights) { highlights.associateBy { it.paragraphIndex } }
 
-    // Fetch full readable HTML when article only has a short RSS snippet
+    // Fetch full readable HTML when article only has a short RSS snippet or HN URL stub
+    val looksLikeUrlStub = remember(article?.id, article?.paragraphs) {
+        val text = article?.paragraphs?.joinToString(" ") { it.text }.orEmpty()
+        text.contains("Article URL:", ignoreCase = true) ||
+            text.contains("Comments URL:", ignoreCase = true) ||
+            (article != null && article.paragraphs.size <= 2 && !article.isResearchPaper)
+    }
+
     LaunchedEffect(article?.id) {
         if (article != null) {
             onMarkRead(article.id)
-            if (article.paragraphs.size <= 2 && !article.isResearchPaper) {
+            if (looksLikeUrlStub) {
                 isFetchingBody = true
                 onLoadFullArticle(article) { isFetchingBody = false }
             }
@@ -269,7 +281,11 @@ fun ReaderScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { haptics?.tick(); onBack() }) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
                 }
                 Text(
                     text = article.sourceName,
@@ -331,14 +347,55 @@ fun ReaderScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
 
-                        Text(
-                            text = article.subtitle,
-                            fontFamily = bodyFont,
-                            fontStyle = FontStyle.Italic,
-                            fontSize = (prefs.fontSizeSp - 0.5f).sp,
-                            lineHeight = (prefs.fontSizeSp * 1.48f).sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (article.subtitle.contains("Article URL:", ignoreCase = true)) {
+                            val cleanUrl = Regex("https?://\\S+").find(article.subtitle)?.value ?: article.url
+                            val domain = runCatching { java.net.URI(cleanUrl).host?.removePrefix("www.") }.getOrNull() ?: "source"
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (extras.isEInk) 1f else 0.7f),
+                                border = calmCardBorder(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptics?.tap()
+                                        onOpenInViewer(cleanUrl, article.title)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.OpenInBrowser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Open full source in viewer",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = domain,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = article.subtitle,
+                                fontFamily = bodyFont,
+                                fontStyle = FontStyle.Italic,
+                                fontSize = (prefs.fontSizeSp - 0.5f).sp,
+                                lineHeight = (prefs.fontSizeSp * 1.48f).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -409,14 +466,64 @@ fun ReaderScreen(
                             .padding(horizontal = if (highlight != null) 10.dp else 0.dp, vertical = if (highlight != null) 6.dp else 2.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = block.text,
-                            fontFamily = bodyFont,
-                            fontSize = prefs.fontSizeSp.sp,
-                            lineHeight = bodyLineHeight,
-                            textDecoration = if (highlight != null && extras.isEInk) TextDecoration.Underline else TextDecoration.None,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                            val isRawLinkBlock = block.text.contains("Article URL:", ignoreCase = true) ||
+                                block.text.contains("Comments URL:", ignoreCase = true) ||
+                                block.text.startsWith("Discussion: http", ignoreCase = true)
+
+                            if (isRawLinkBlock) {
+                                val extractedUrl = Regex("https?://\\S+").find(block.text)?.value ?: article.url
+                                val label = if (block.text.contains("Comments", ignoreCase = true) ||
+                                    block.text.startsWith("Discussion:", ignoreCase = true)
+                                ) "Open discussion in viewer" else "Open article link in viewer"
+                                val host = runCatching { java.net.URI(extractedUrl).host?.removePrefix("www.") }.getOrNull() ?: extractedUrl
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = calmCardBorder(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            haptics?.tap()
+                                            onOpenInViewer(extractedUrl, article.title)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.OpenInBrowser,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = host,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = block.text,
+                                    fontFamily = bodyFont,
+                                    fontSize = prefs.fontSizeSp.sp,
+                                    lineHeight = bodyLineHeight,
+                                    textDecoration = if (highlight != null && extras.isEInk) TextDecoration.Underline else TextDecoration.None,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
 
                         if (highlight != null && highlight.note.isNotBlank()) {
                             Row(
@@ -445,6 +552,7 @@ fun ReaderScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(extras.translationBg)
                                     .border(
@@ -458,7 +566,8 @@ fun ReaderScreen(
                                 Box(
                                     modifier = Modifier
                                         .width(2.5.dp)
-                                        .height(22.dp)
+                                        .fillMaxHeight()
+                                        .heightIn(min = 24.dp)
                                         .background(extras.translationBorder)
                                 )
                                 when {
@@ -523,10 +632,7 @@ fun ReaderScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.clickable {
                                     haptics?.tap()
-                                    runCatching {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(article.url))
-                                        context.startActivity(intent)
-                                    }
+                                    onOpenInViewer(article.url, article.title)
                                 }
                             ) {
                                 Row(
@@ -534,8 +640,17 @@ fun ReaderScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text(if (article.isResearchPaper) "Open Paper" else "Original", style = MaterialTheme.typography.titleSmall)
+                                    Icon(
+                                        Icons.Outlined.OpenInBrowser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (article.isResearchPaper) "Open Paper" else "In-App Viewer",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
                         }
@@ -543,6 +658,23 @@ fun ReaderScreen(
                 }
             }
         }
+
+        // Soft bottom fade scrim behind floating reader toolbar
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(92.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.background.copy(alpha = if (extras.isEInk) 1f else 0.85f),
+                            MaterialTheme.colorScheme.background
+                        )
+                    )
+                )
+        )
 
         // Auto-hiding calm floating reader toolbar (NO audio TTS, NO clutter!)
         AnimatedVisibility(
@@ -566,19 +698,35 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     IconButton(onClick = { haptics?.tick(); showSettingsSheet = true }) {
-                        Icon(Icons.Outlined.TextFields, contentDescription = "Typography & theme")
+                        Icon(
+                            Icons.Outlined.TextFields,
+                            contentDescription = "Typography & theme",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     IconButton(onClick = { haptics?.tick(); onQuickTake(article) }) {
-                        Icon(Icons.Outlined.AutoAwesome, contentDescription = "Quick Take")
+                        Icon(
+                            Icons.Outlined.AutoAwesome,
+                            contentDescription = "Quick Take",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     IconButton(onClick = {
                         haptics?.tap()
                         article.paragraphs.firstOrNull()?.let { highlightTarget = it }
                     }) {
-                        Icon(Icons.Outlined.EditNote, contentDescription = "Highlight & Note")
+                        Icon(
+                            Icons.Outlined.EditNote,
+                            contentDescription = "Highlight & Note",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     IconButton(onClick = { haptics?.confirm(); onExportEpub(article, true) }) {
-                        Icon(Icons.Outlined.FileDownload, contentDescription = "Export EPUB")
+                        Icon(
+                            Icons.Outlined.FileDownload,
+                            contentDescription = "Export EPUB",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     IconButton(onClick = { haptics?.confirm(); onToggleSave(article) }) {
                         Icon(

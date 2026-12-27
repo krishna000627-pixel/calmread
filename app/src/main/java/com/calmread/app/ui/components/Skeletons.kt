@@ -40,7 +40,8 @@ fun rememberSkeletonBrush(): Brush {
     if (extras.isEInk) {
         return Brush.linearGradient(listOf(Color(0xFFEEEEEE), Color(0xFFEEEEEE)))
     }
-    val highlight = if (extras.isDark) base.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.72f)
+    val highlight = if (extras.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.80f)
+    val baseTrack = if (extras.isDark) Color.White.copy(alpha = 0.08f) else base.copy(alpha = 0.78f)
     val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
     val xOffset by transition.animateFloat(
         initialValue = -300f,
@@ -52,7 +53,7 @@ fun rememberSkeletonBrush(): Brush {
         label = "shimmer_x"
     )
     return Brush.linearGradient(
-        colors = listOf(base.copy(alpha = 0.75f), highlight, base.copy(alpha = 0.75f)),
+        colors = listOf(baseTrack, highlight, baseTrack),
         start = Offset(xOffset, 0f),
         end = Offset(xOffset + 320f, 120f)
     )
