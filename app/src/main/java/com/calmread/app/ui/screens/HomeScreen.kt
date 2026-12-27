@@ -1,6 +1,11 @@
 package com.calmread.app.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +39,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -58,8 +62,11 @@ import com.calmread.app.ui.components.ArticleCardView
 import com.calmread.app.ui.components.ArticleListRow
 import com.calmread.app.ui.components.ArticleMagazineLeadCard
 import com.calmread.app.ui.components.CalmDivider
+import com.calmread.app.ui.components.FeedSkeletonList
+import com.calmread.app.ui.components.LocalCalmHaptics
 import com.calmread.app.ui.components.StoryClusterCard
 import com.calmread.app.ui.components.SwipeableArticleContainer
+import com.calmread.app.ui.components.formatEditionDate
 import com.calmread.app.ui.theme.LocalCalmReadExtras
 import com.calmread.app.ui.viewmodel.FeedFilterState
 
@@ -74,6 +81,8 @@ fun HomeScreen(
     filter: FeedFilterState,
     prefs: UserPreferences,
     isRefreshing: Boolean,
+    hasSyncedOnce: Boolean,
+    showDateMasthead: Boolean = true,
     onRefresh: () -> Unit,
     onOpenArticle: (Article) -> Unit,
     onOpenStory: (String) -> Unit,
@@ -88,20 +97,28 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val extras = LocalCalmReadExtras.current
+    val haptics = LocalCalmHaptics.current
     var showSearch by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showLayoutMenu by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Calm Editorial Header
+        // Calm Editorial Masthead
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 10.dp, top = 14.dp, bottom = 6.dp),
+                .padding(start = 20.dp, end = 10.dp, top = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (showDateMasthead) {
+                    Text(
+                        text = formatEditionDate().uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.displaySmall,
@@ -115,7 +132,7 @@ fun HomeScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showSearch = !showSearch }) {
+                IconButton(onClick = { haptics?.tick(); showSearch = !showSearch }) {
                     Icon(
                         imageVector = if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
                         contentDescription = "Search"
@@ -123,7 +140,7 @@ fun HomeScreen(
                 }
 
                 Box {
-                    IconButton(onClick = { showLayoutMenu = true }) {
+                    IconButton(onClick = { haptics?.tick(); showLayoutMenu = true }) {
                         Icon(
                             imageVector = when (prefs.feedLayout) {
                                 FeedLayout.CARD -> Icons.Outlined.ViewAgenda
@@ -137,10 +154,7 @@ fun HomeScreen(
                         FeedLayout.entries.forEach { layout ->
                             DropdownMenuItem(
                                 text = {
-                                    Text(
-                                        text = if (prefs.feedLayout == layout) "✓  ${layout.label} view"
-                                        else layout.label
-                                    )
+                                    Text(if (prefs.feedLayout == layout) "✓  ${layout.label} view" else layout.label)
                                 },
                                 leadingIcon = {
                                     Icon(
@@ -153,6 +167,7 @@ fun HomeScreen(
                                     )
                                 },
                                 onClick = {
+                                    haptics?.tick()
                                     onLayoutChange(layout)
                                     showLayoutMenu = false
                                 }
@@ -162,18 +177,15 @@ fun HomeScreen(
                 }
 
                 Box {
-                    IconButton(onClick = { showSortMenu = true }) {
+                    IconButton(onClick = { haptics?.tick(); showSortMenu = true }) {
                         Icon(Icons.Outlined.SwapVert, contentDescription = "Sort")
                     }
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                         SortRule.entries.forEach { rule ->
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (prefs.sortRule == rule) "✓  ${rule.label}" else rule.label
-                                    )
-                                },
+                                text = { Text(if (prefs.sortRule == rule) "✓  ${rule.label}" else rule.label) },
                                 onClick = {
+                                    haptics?.tick()
                                     onSortChange(rule)
                                     showSortMenu = false
                                 }
@@ -191,21 +203,17 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 6.dp),
-                placeholder = { Text("Filter headlines, sources, or topics…") },
+                placeholder = { Text("Filter business, tech, or research papers…") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 trailingIcon = {
                     if (filter.query.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
+                        IconButton(onClick = { haptics?.tick(); onSearchChange("") }) {
                             Icon(Icons.Outlined.Close, contentDescription = "Clear search")
                         }
                     }
                 }
             )
-        }
-
-        if (isRefreshing) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
         // Folder & Filter chip rail
@@ -220,6 +228,7 @@ fun HomeScreen(
             FilterChip(
                 selected = filter.folderId == null && !filter.unreadOnly && filter.tag == null,
                 onClick = {
+                    haptics?.tick()
                     onSelectFolder(null)
                     if (filter.unreadOnly) onToggleUnread()
                     if (filter.tag != null) onSelectTag(null)
@@ -232,13 +241,14 @@ fun HomeScreen(
             )
             FilterChip(
                 selected = filter.unreadOnly,
-                onClick = onToggleUnread,
+                onClick = { haptics?.tick(); onToggleUnread() },
                 label = { Text("Unread") }
             )
             folders.forEach { folder ->
                 FilterChip(
                     selected = filter.folderId == folder.id,
                     onClick = {
+                        haptics?.tick()
                         onSelectFolder(if (filter.folderId == folder.id) null else folder.id)
                     },
                     label = { Text("${folder.iconEmoji} ${folder.name}") }
@@ -247,161 +257,201 @@ fun HomeScreen(
             tags.take(5).forEach { tag ->
                 FilterChip(
                     selected = filter.tag == tag,
-                    onClick = { onSelectTag(tag) },
+                    onClick = { haptics?.tick(); onSelectTag(tag) },
                     label = { Text("#$tag") }
                 )
             }
         }
 
-        CalmDivider(modifier = Modifier.padding(top = 4.dp))
+        CalmDivider(modifier = Modifier.padding(top = 2.dp))
 
         PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = onRefresh,
+            isRefreshing = isRefreshing && items.isNotEmpty(),
+            onRefresh = {
+                haptics?.tick()
+                onRefresh()
+            },
             modifier = Modifier.fillMaxSize()
         ) {
-            if (items.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+            when {
+                items.isEmpty() && (isRefreshing || !hasSyncedOnce) -> {
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "A quiet desk.",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "Fetching live Business, Tech & Research feeds…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
-                        Text(
-                            text = "No articles match your current filter. Pull to refresh feeds or clear filters.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.clickable { onRefresh() }
+                        FeedSkeletonList(layout = prefs.feedLayout, count = 4)
+                    }
+                }
+
+                items.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Text(
+                                text = "A quiet desk.",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "No articles match your filter. Pull to refresh live feeds or enable more sources in Settings.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.clickable { haptics?.tap(); onRefresh() }
                             ) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Refresh feeds", style = MaterialTheme.typography.titleSmall)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Sync feeds", style = MaterialTheme.typography.titleSmall)
+                                }
                             }
                         }
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 12.dp,
-                        bottom = 100.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(
-                        if (prefs.feedLayout == FeedLayout.LIST) 0.dp else 14.dp
-                    )
-                ) {
-                    if (prefs.showQuickTakeHints && prefs.feedLayout != FeedLayout.LIST) {
-                        item(key = "swipe_hint") {
-                            Text(
-                                text = "Swipe left on any article for a Quick Take · Swipe right to save",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
 
-                    itemsIndexed(
-                        items = items,
-                        key = { _, item -> item.stableKey }
-                    ) { index, item ->
-                        when (item) {
-                            is FeedItem.StoryCard -> {
-                                StoryClusterCard(
-                                    cluster = item.cluster,
-                                    onOpenTimeline = { onOpenStory(item.cluster.id) },
-                                    onOpenLatestArticle = { onOpenArticle(it) },
-                                    compact = prefs.feedLayout == FeedLayout.LIST
-                                )
-                                if (prefs.feedLayout == FeedLayout.LIST) {
-                                    Spacer(Modifier.height(6.dp))
-                                    CalmDivider()
+                else -> {
+                    AnimatedContent(
+                        targetState = prefs.feedLayout,
+                        transitionSpec = {
+                            if (extras.isEInk) {
+                                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                            } else {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                            }
+                        },
+                        label = "layout_swap"
+                    ) { currentLayout ->
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 12.dp,
+                                bottom = 112.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(
+                                if (currentLayout == FeedLayout.LIST) 0.dp else 14.dp
+                            )
+                        ) {
+                            if (prefs.showQuickTakeHints && currentLayout != FeedLayout.LIST) {
+                                item(key = "swipe_hint") {
+                                    Text(
+                                        text = "Swipe left for Quick Take · Swipe right to save",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
                                 }
                             }
 
-                            is FeedItem.SingleArticle -> {
-                                val article = item.article
-                                SwipeableArticleContainer(
-                                    isSaved = article.isSaved,
-                                    onSwipeQuickTake = { onQuickTake(article) },
-                                    onSwipeToggleSave = { onToggleSave(article) }
-                                ) {
-                                    when (prefs.feedLayout) {
-                                        FeedLayout.CARD -> ArticleCardView(
-                                            article = article,
-                                            onClick = { onOpenArticle(article) },
-                                            onQuickTake = { onQuickTake(article) },
-                                            onToggleSave = { onToggleSave(article) }
-                                        )
-
-                                        FeedLayout.MAGAZINE -> if (index <= 1) {
-                                            ArticleMagazineLeadCard(
-                                                article = article,
-                                                onClick = { onOpenArticle(article) },
-                                                onQuickTake = { onQuickTake(article) },
-                                                onToggleSave = { onToggleSave(article) }
+                            itemsIndexed(
+                                items = items,
+                                key = { _, item -> item.stableKey }
+                            ) { index, item ->
+                                val itemMod = if (extras.isEInk) Modifier else Modifier.animateItem()
+                                when (item) {
+                                    is FeedItem.StoryCard -> {
+                                        Column(modifier = itemMod) {
+                                            StoryClusterCard(
+                                                cluster = item.cluster,
+                                                onOpenTimeline = { onOpenStory(item.cluster.id) },
+                                                onOpenLatestArticle = { onOpenArticle(it) },
+                                                compact = currentLayout == FeedLayout.LIST
                                             )
-                                        } else {
-                                            ArticleCardView(
-                                                article = article,
-                                                onClick = { onOpenArticle(article) },
-                                                onQuickTake = { onQuickTake(article) },
-                                                onToggleSave = { onToggleSave(article) }
-                                            )
+                                            if (currentLayout == FeedLayout.LIST) {
+                                                Spacer(Modifier.height(6.dp))
+                                                CalmDivider()
+                                            }
                                         }
+                                    }
 
-                                        FeedLayout.LIST -> Column {
-                                            ArticleListRow(
-                                                article = article,
-                                                onClick = { onOpenArticle(article) },
-                                                onToggleSave = { onToggleSave(article) }
-                                            )
-                                            if (!extras.isEInk) CalmDivider() else CalmDivider()
+                                    is FeedItem.SingleArticle -> {
+                                        val article = item.article
+                                        SwipeableArticleContainer(
+                                            isSaved = article.isSaved,
+                                            onSwipeQuickTake = { onQuickTake(article) },
+                                            onSwipeToggleSave = { onToggleSave(article) },
+                                            modifier = itemMod
+                                        ) {
+                                            when (currentLayout) {
+                                                FeedLayout.CARD -> ArticleCardView(
+                                                    article = article,
+                                                    onClick = { onOpenArticle(article) },
+                                                    onQuickTake = { onQuickTake(article) },
+                                                    onToggleSave = { onToggleSave(article) }
+                                                )
+
+                                                FeedLayout.MAGAZINE -> if (index <= 1) {
+                                                    ArticleMagazineLeadCard(
+                                                        article = article,
+                                                        onClick = { onOpenArticle(article) },
+                                                        onQuickTake = { onQuickTake(article) },
+                                                        onToggleSave = { onToggleSave(article) }
+                                                    )
+                                                } else {
+                                                    ArticleCardView(
+                                                        article = article,
+                                                        onClick = { onOpenArticle(article) },
+                                                        onQuickTake = { onQuickTake(article) },
+                                                        onToggleSave = { onToggleSave(article) }
+                                                    )
+                                                }
+
+                                                FeedLayout.LIST -> Column {
+                                                    ArticleListRow(
+                                                        article = article,
+                                                        onClick = { onOpenArticle(article) },
+                                                        onToggleSave = { onToggleSave(article) }
+                                                    )
+                                                    CalmDivider()
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
 
-                    item(key = "end_cap") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "You're all caught up.",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Finite edition · No infinite scroll",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            item(key = "end_cap") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "You're all caught up.",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Finite edition · Zero clickbait",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -11,6 +11,7 @@ import com.calmread.app.domain.model.FeedItem
 import com.calmread.app.domain.model.FeedLayout
 import com.calmread.app.domain.model.FeedSource
 import com.calmread.app.domain.model.Folder
+import com.calmread.app.domain.model.Highlight
 import com.calmread.app.domain.model.ReaderFont
 import com.calmread.app.domain.model.ReaderThemeMode
 import com.calmread.app.domain.model.SortRule
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -34,6 +36,14 @@ data class FeedFilterState(
     val tag: String? = null,
     val unreadOnly: Boolean = false,
     val query: String = ""
+)
+
+enum class FeedbackTone { INFO, SUCCESS, ERROR }
+
+data class FeedbackToast(
+    val message: String,
+    val tone: FeedbackTone = FeedbackTone.INFO,
+    val id: Long = System.nanoTime()
 )
 
 class CalmReadViewModel(application: Application) : AndroidViewModel(application) {
@@ -69,14 +79,23 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
         emptyList()
     )
 
+    val highlights: StateFlow<List<Highlight>> = repository.highlightsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        emptyList()
+    )
+
     private val _filter = MutableStateFlow(FeedFilterState())
     val filter: StateFlow<FeedFilterState> = _filter.asStateFlow()
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val messages: SharedFlow<String> = _messages.asSharedFlow()
+    private val _hasSyncedOnce = MutableStateFlow(false)
+    val hasSyncedOnce: StateFlow<Boolean> = _hasSyncedOnce.asStateFlow()
+
+    private val _feedback = MutableSharedFlow<FeedbackToast>(extraBufferCapacity = 6)
+    val feedback: SharedFlow<FeedbackToast> = _feedback.asSharedFlow()
 
     private val _quickTakeArticle = MutableStateFlow<Article?>(null)
     val quickTakeArticle: StateFlow<Article?> = _quickTakeArticle.asStateFlow()
@@ -106,15 +125,15 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
             okFolder && okTag && okUnread && okQuery
         }
 
-        val items = when (userPrefs.sortRule) {
+        when (userPrefs.sortRule) {
             SortRule.TIMELINE -> {
-                val clusteredIds = mutableSetOf<String>()
                 val out = mutableListOf<FeedItem>()
                 allClusters.forEach { cluster ->
                     val filteredClusterArticles = cluster.articles.filter(matchesFilter)
-                    if (filteredClusterArticles.isNotEmpty()) {
-                        filteredClusterArticles.forEach { clusteredIds.add(it.id) }
+                    if (filteredClusterArticles.size >= 2) {
                         out.add(FeedItem.StoryCard(cluster.copy(articles = filteredClusterArticles)))
+                    } else {
+                        filteredClusterArticles.forEach { out.add(FeedItem.SingleArticle(it)) }
                     }
                 }
                 allArticles
@@ -135,16 +154,22 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
                 .sortedWith(compareBy<Article> { it.isRead }.thenByDescending { it.publishedAt })
                 .map { FeedItem.SingleArticle(it) }
         }
-        items
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
+            val currentArticles = repository.articlesFlow.first()
+            if (currentArticles.isEmpty()) {
+                refreshFeeds(silent = false)
+            } else {
+                _hasSyncedOnce.value = true
+            }
         }
     }
 
     fun observeArticle(id: String) = repository.observeArticle(id)
+    fun observeHighlightsForArticle(articleId: String) = repository.observeHighlightsForArticle(articleId)
 
     fun selectFolder(folderId: String?) {
         _filter.value = _filter.value.copy(folderId = folderId)
@@ -162,10 +187,6 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
         _filter.value = _filter.value.copy(query = query)
     }
 
-    fun clearFilters() {
-        _filter.value = FeedFilterState()
-    }
-
     fun openQuickTake(article: Article) {
         _quickTakeArticle.value = article
     }
@@ -177,41 +198,77 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
     fun toggleSaved(article: Article) {
         viewModelScope.launch {
             repository.toggleSaved(article.id, article.isSaved)
-            _messages.tryEmit(if (!article.isSaved) "Saved for quiet reading" else "Removed from Saved")
+            emitToast(
+                if (!article.isSaved) "Saved for calm reading" else "Removed from Saved",
+                if (!article.isSaved) FeedbackTone.SUCCESS else FeedbackTone.INFO
+            )
         }
     }
 
     fun markRead(articleId: String, isRead: Boolean) {
+        viewModelScope.launch { repository.setRead(articleId, isRead) }
+    }
+
+    fun saveScrollProgress(articleId: String, index: Int, offset: Int, progress: Float) {
         viewModelScope.launch {
-            repository.setRead(articleId, isRead)
+            repository.saveScrollProgress(articleId, index, offset, progress)
         }
     }
 
     fun markClusterRead(clusterId: String) {
         viewModelScope.launch {
             repository.markClusterRead(clusterId)
-            _messages.tryEmit("Marked story timeline as read")
+            emitToast("Story timeline marked read", FeedbackTone.SUCCESS)
         }
     }
 
     fun markFolderRead(folderId: String) {
         viewModelScope.launch {
             repository.markFolderRead(folderId)
-            _messages.tryEmit("Marked folder as read")
+            emitToast("Folder marked read", FeedbackTone.SUCCESS)
         }
     }
 
-    fun refreshFeeds() {
+    fun setFeedEnabled(feed: FeedSource, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setFeedEnabled(feed.id, enabled)
+            emitToast(
+                if (enabled) "${feed.title} turned on" else "${feed.title} paused",
+                if (enabled) FeedbackTone.SUCCESS else FeedbackTone.INFO
+            )
+            if (enabled && feed.articleCount == 0) {
+                refreshFeeds(silent = true)
+            }
+        }
+    }
+
+    fun setFolderFeedsEnabled(folderId: String, folderName: String, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setFolderFeedsEnabled(folderId, enabled)
+            emitToast(
+                if (enabled) "All $folderName feeds enabled" else "All $folderName feeds paused",
+                FeedbackTone.INFO
+            )
+        }
+    }
+
+    fun refreshFeeds(silent: Boolean = false) {
         if (_isRefreshing.value) return
         viewModelScope.launch {
             _isRefreshing.value = true
-            val result = repository.refreshAllFeeds()
-            result.onSuccess { count ->
-                _messages.tryEmit(if (count > 0) "Synced $count recent entries" else "Already up to date")
-            }.onFailure { err ->
-                _messages.tryEmit(err.message ?: "Offline mode — showing cached stories")
-            }
+            val result = repository.refreshEnabledFeeds(prefs.value.autoPruneDays)
             _isRefreshing.value = false
+            _hasSyncedOnce.value = true
+            if (!silent) {
+                result.onSuccess { count ->
+                    emitToast(
+                        if (count > 0) "Synced $count stories & papers" else "Everything is up to date",
+                        FeedbackTone.SUCCESS
+                    )
+                }.onFailure { err ->
+                    emitToast(err.message ?: "Offline — showing cached stories", FeedbackTone.ERROR)
+                }
+            }
         }
     }
 
@@ -219,15 +276,7 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
         if (name.isBlank()) return
         viewModelScope.launch {
             repository.addFolder(name, emoji.ifBlank { "📄" }, accentHex)
-            _messages.tryEmit("Created folder \"$name\"")
-        }
-    }
-
-    fun deleteFolder(folderId: String) {
-        viewModelScope.launch {
-            repository.deleteFolder(folderId)
-            if (_filter.value.folderId == folderId) selectFolder(null)
-            _messages.tryEmit("Folder removed")
+            emitToast("Created folder \"$name\"", FeedbackTone.SUCCESS)
         }
     }
 
@@ -238,10 +287,10 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
             val res = repository.addFeed(url, folderId, customTitle)
             _isRefreshing.value = false
             res.onSuccess { msg ->
-                _messages.tryEmit(msg)
+                emitToast(msg, FeedbackTone.SUCCESS)
                 onDone(true)
             }.onFailure { err ->
-                _messages.tryEmit("Could not add feed: ${err.message}")
+                emitToast("Could not add feed: ${err.message}", FeedbackTone.ERROR)
                 onDone(false)
             }
         }
@@ -250,16 +299,14 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
     fun deleteFeed(feedId: String) {
         viewModelScope.launch {
             repository.deleteFeed(feedId)
-            _messages.tryEmit("Feed removed")
+            emitToast("Feed removed", FeedbackTone.INFO)
         }
     }
 
-    fun loadFullArticle(article: Article) {
+    fun loadFullArticle(article: Article, onDone: (() -> Unit)? = null) {
         viewModelScope.launch {
             repository.fetchFullReadableArticle(article)
-                .onFailure {
-                    _messages.tryEmit("Using cached article copy")
-                }
+            onDone?.invoke()
         }
     }
 
@@ -270,16 +317,38 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
         direction: TranslationDirection
     ): Result<String> = repository.translateParagraph(articleId, paragraphIndex, sourceText, direction)
 
+    fun saveHighlight(article: Article, paragraphIndex: Int, quoteText: String, note: String) {
+        viewModelScope.launch {
+            repository.saveHighlight(article, paragraphIndex, quoteText, note)
+            emitToast(
+                if (note.isNotBlank()) "Highlight & note saved" else "Paragraph highlighted",
+                FeedbackTone.SUCCESS
+            )
+        }
+    }
+
+    fun deleteHighlight(highlightId: String) {
+        viewModelScope.launch {
+            repository.deleteHighlight(highlightId)
+            emitToast("Highlight removed", FeedbackTone.INFO)
+        }
+    }
+
     fun exportEpub(context: Context, article: Article, includeInlineHindi: Boolean) {
         viewModelScope.launch {
-            EpubExporter.createEpubFile(context, article, includeInlineHindi)
+            val artHighlights = repository.observeHighlightsForArticle(article.id).first()
+            EpubExporter.createEpubFile(context, article, includeInlineHindi, artHighlights)
                 .onSuccess { file ->
                     EpubExporter.shareEpub(context, file, article.title)
                 }
                 .onFailure { err ->
-                    _messages.tryEmit("EPUB export failed: ${err.message}")
+                    emitToast("EPUB export failed: ${err.message}", FeedbackTone.ERROR)
                 }
         }
+    }
+
+    private fun emitToast(message: String, tone: FeedbackTone) {
+        _feedback.tryEmit(FeedbackToast(message = message, tone = tone))
     }
 
     // Preferences
@@ -291,10 +360,20 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
     fun setFontSize(sizeSp: Float) = viewModelScope.launch { repository.preferences.setFontSize(sizeSp) }
     fun setLineHeight(multiplier: Float) = viewModelScope.launch { repository.preferences.setLineHeight(multiplier) }
     fun setHorizontalMargin(marginDp: Float) = viewModelScope.launch { repository.preferences.setHorizontalMargin(marginDp) }
+    fun setTapToTranslateEnabled(enabled: Boolean) = viewModelScope.launch {
+        repository.preferences.setTapToTranslateEnabled(enabled)
+        emitToast(if (enabled) "Tap paragraph for Hindi enabled" else "Tap-to-translate turned off", FeedbackTone.INFO)
+    }
     fun setTranslationDirection(direction: TranslationDirection) = viewModelScope.launch {
         repository.preferences.setTranslationDirection(direction)
     }
     fun setShowQuickTakeHints(show: Boolean) = viewModelScope.launch {
         repository.preferences.setShowQuickTakeHints(show)
+    }
+    fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch {
+        repository.preferences.setHapticsEnabled(enabled)
+    }
+    fun setAutoPruneDays(days: Int) = viewModelScope.launch {
+        repository.preferences.setAutoPruneDays(days)
     }
 }

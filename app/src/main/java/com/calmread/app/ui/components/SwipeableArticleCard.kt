@@ -45,6 +45,7 @@ fun SwipeableArticleContainer(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
+    val haptics = LocalCalmHaptics.current
     val haptic = LocalHapticFeedback.current
     val extras = LocalCalmReadExtras.current
 
@@ -52,12 +53,12 @@ fun SwipeableArticleContainer(
         confirmValueChange = { target ->
             when (target) {
                 SwipeToDismissBoxValue.EndToStart -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics?.tick() ?: haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSwipeQuickTake()
                     false
                 }
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics?.confirm() ?: haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSwipeToggleSave()
                     false
                 }

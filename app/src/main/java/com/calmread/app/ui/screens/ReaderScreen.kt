@@ -3,13 +3,18 @@ package com.calmread.app.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,28 +37,33 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,39 +71,54 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calmread.app.domain.model.Article
+import com.calmread.app.domain.model.Highlight
+import com.calmread.app.domain.model.ParagraphBlock
 import com.calmread.app.domain.model.ReaderFont
 import com.calmread.app.domain.model.ReaderThemeMode
 import com.calmread.app.domain.model.TranslationDirection
 import com.calmread.app.domain.model.UserPreferences
+import com.calmread.app.ui.components.ArticleCoverImage
 import com.calmread.app.ui.components.CalmDivider
+import com.calmread.app.ui.components.InlineTranslationSkeleton
+import com.calmread.app.ui.components.LocalCalmHaptics
+import com.calmread.app.ui.components.ReaderBodySkeleton
 import com.calmread.app.ui.components.ReaderSettingsSheet
 import com.calmread.app.ui.components.TagPill
 import com.calmread.app.ui.components.calmCardBorder
 import com.calmread.app.ui.components.formatTimelineDate
 import com.calmread.app.ui.theme.LocalCalmReadExtras
 import com.calmread.app.ui.theme.toFontFamily
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
- * Distraction-free reading canvas modeled after Hushread:
- * - Zero ads, popups, or audio TTS buttons
- * - Tap ANY paragraph to reveal/hide inline English <-> Hindi translation
- * - Light / Sepia / Dark / ultra-crisp E-Ink monochrome theme switcher
- * - One-tap EPUB export formatted for Kindle, Kobo & e-readers
+ * CalmRead v1.1 Distraction-Free Reader:
+ * - NO header EN/HI button: simply TAP any paragraph for inline Hindi translation (ON by default, toggle in Settings)
+ * - LONG-PRESS any paragraph to Highlight & attach a personal note (Bonus #1)
+ * - Exact scroll position & reading progress resume (Bonus #2)
+ * - Auto-hiding floating bottom toolbar on scroll
+ * - Skeleton shimmer while fetching full readable article / live Hindi translation
+ * - Strictly NO audio Listen / TTS
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReaderScreen(
     article: Article?,
+    highlights: List<Highlight>,
     prefs: UserPreferences,
     onBack: () -> Unit,
     onToggleSave: (Article) -> Unit,
     onMarkRead: (String) -> Unit,
+    onSaveProgress: (String, Int, Int, Float) -> Unit,
     onQuickTake: (Article) -> Unit,
-    onLoadFullArticle: (Article) -> Unit,
+    onLoadFullArticle: (Article, () -> Unit) -> Unit,
     onTranslateParagraph: suspend (String, Int, String, TranslationDirection) -> Result<String>,
+    onSaveHighlight: (Article, Int, String, String) -> Unit,
+    onDeleteHighlight: (String) -> Unit,
     onExportEpub: (Article, Boolean) -> Unit,
     onThemeChange: (ReaderThemeMode) -> Unit,
     onFontChange: (ReaderFont) -> Unit,
@@ -105,23 +130,56 @@ fun ReaderScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val extras = LocalCalmReadExtras.current
+    val haptics = LocalCalmHaptics.current
     val listState = rememberLazyListState()
 
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var bilingualAllMode by remember { mutableStateOf(false) }
+    var isFetchingBody by remember { mutableStateOf(false) }
+    var restoredScroll by remember(article?.id) { mutableStateOf(false) }
+    var toolbarVisible by remember { mutableStateOf(true) }
+    var lastScrollIndex by remember { mutableIntStateOf(0) }
+    var highlightTarget by remember { mutableStateOf<ParagraphBlock?>(null) }
 
     val revealedIndices = remember(article?.id) { mutableStateMapOf<Int, Boolean>() }
     val liveTranslations = remember(article?.id, prefs.translationDirection) { mutableStateMapOf<Int, String>() }
     val loadingIndices = remember(article?.id) { mutableStateMapOf<Int, Boolean>() }
     val errorIndices = remember(article?.id) { mutableStateMapOf<Int, String>() }
 
+    val highlightMap = remember(highlights) { highlights.associateBy { it.paragraphIndex } }
+
+    // Fetch full readable HTML when article only has a short RSS snippet
     LaunchedEffect(article?.id) {
         if (article != null) {
             onMarkRead(article.id)
-            if (article.paragraphs.size <= 1) {
-                onLoadFullArticle(article)
+            if (article.paragraphs.size <= 2 && !article.isResearchPaper) {
+                isFetchingBody = true
+                onLoadFullArticle(article) { isFetchingBody = false }
             }
         }
+    }
+
+    // Bonus #2: Restore exact saved scroll position for long reads / papers
+    LaunchedEffect(article?.id, article?.paragraphs?.size) {
+        if (article != null && !restoredScroll && article.scrollIndex > 0) {
+            runCatching {
+                listState.scrollToItem(article.scrollIndex, article.scrollOffset)
+            }
+            restoredScroll = true
+        }
+    }
+
+    // Auto-hide bottom toolbar on scroll down, show on scroll up
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .collect { (idx, _) ->
+                if (idx > lastScrollIndex && idx > 0) {
+                    toolbarVisible = false
+                } else if (idx < lastScrollIndex || idx == 0) {
+                    toolbarVisible = true
+                }
+                lastScrollIndex = idx
+            }
     }
 
     val progress by remember {
@@ -132,16 +190,32 @@ fun ReaderScreen(
         }
     }
 
+    // Persist scroll progress smoothly on exit
+    DisposableEffect(article?.id) {
+        onDispose {
+            if (article != null) {
+                onSaveProgress(
+                    article.id,
+                    listState.firstVisibleItemIndex,
+                    listState.firstVisibleItemScrollOffset,
+                    progress
+                )
+            }
+        }
+    }
+
     val bodyFont = prefs.readerFont.toFontFamily()
     val bodyLineHeight = (prefs.fontSizeSp * prefs.lineHeightMultiplier).sp
 
     fun toggleParagraphTranslation(idx: Int, text: String, cachedHi: String?) {
-        if (article == null) return
-        val currentlyShown = revealedIndices[idx] == true || bilingualAllMode
-        if (currentlyShown && !bilingualAllMode) {
+        if (article == null || !prefs.tapToTranslateEnabled) return
+        val currentlyShown = revealedIndices[idx] == true
+        if (currentlyShown) {
+            haptics?.tick()
             revealedIndices[idx] = false
             return
         }
+        haptics?.tap()
         revealedIndices[idx] = true
         val existing = if (prefs.translationDirection == TranslationDirection.EN_TO_HI) {
             cachedHi ?: liveTranslations[idx]
@@ -157,7 +231,7 @@ fun ReaderScreen(
             result.onSuccess { translated ->
                 liveTranslations[idx] = translated
             }.onFailure { err ->
-                errorIndices[idx] = err.message ?: "Connect to internet to translate live articles"
+                errorIndices[idx] = err.message ?: "Connect to internet to translate this paragraph"
             }
             loadingIndices[idx] = false
         }
@@ -177,7 +251,7 @@ fun ReaderScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal top progress bar
+            // Subtle reading progress bar
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
@@ -187,14 +261,14 @@ fun ReaderScreen(
                 trackColor = extras.hairline.copy(alpha = 0.35f)
             )
 
-            // Calm subtle header bar
+            // Clean minimal header bar (NO EN/HI toggle button!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = { haptics?.tick(); onBack() }) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                 }
                 Text(
@@ -203,25 +277,15 @@ fun ReaderScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(
-                    onClick = {
-                        bilingualAllMode = !bilingualAllMode
-                        if (bilingualAllMode) {
-                            article.paragraphs.forEach { p ->
-                                toggleParagraphTranslation(p.index, p.text, p.cachedTranslationHi)
-                            }
-                        } else {
-                            revealedIndices.clear()
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Translate,
-                        contentDescription = "Bilingual mode",
-                        modifier = Modifier.size(16.dp)
+                if (article.isResearchPaper) {
+                    TagPill("PAPER", emphasized = true, modifier = Modifier.padding(end = 10.dp))
+                } else if (progress > 0.05f) {
+                    Text(
+                        text = "${(progress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 12.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (bilingualAllMode) "Hide HI" else "EN ↔ HI")
                 }
             }
 
@@ -231,21 +295,31 @@ fun ReaderScreen(
                 contentPadding = PaddingValues(
                     start = prefs.marginHorizontalDp.dp,
                     end = prefs.marginHorizontalDp.dp,
-                    top = 12.dp,
-                    bottom = 110.dp
+                    top = 10.dp,
+                    bottom = 112.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 item(key = "article_header") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!article.imageUrl.isNullOrBlank()) {
+                            ArticleCoverImage(
+                                imageUrl = article.imageUrl,
+                                sourceName = article.sourceName,
+                                paletteHex = article.coverPaletteHex,
+                                width = 400.dp,
+                                height = 190.dp,
+                                cornerRadius = 14.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             article.tags.take(3).forEach { TagPill(it) }
-                            if (extras.isEInk) {
-                                TagPill("E-INK", emphasized = true)
-                            }
+                            if (extras.isEInk) TagPill("E-INK", emphasized = true)
                         }
 
                         Text(
@@ -257,21 +331,12 @@ fun ReaderScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
 
-                        if (bilingualAllMode && !article.titleHi.isNullOrBlank()) {
-                            Text(
-                                text = article.titleHi,
-                                fontSize = (prefs.fontSizeSp + 1f).sp,
-                                lineHeight = (prefs.fontSizeSp + 9f).sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
                         Text(
                             text = article.subtitle,
                             fontFamily = bodyFont,
                             fontStyle = FontStyle.Italic,
                             fontSize = (prefs.fontSizeSp - 0.5f).sp,
-                            lineHeight = (prefs.fontSizeSp * 1.45f).sp,
+                            lineHeight = (prefs.fontSizeSp * 1.48f).sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
@@ -293,35 +358,24 @@ fun ReaderScreen(
 
                         CalmDivider()
 
-                        // Subtle bilingual affordance chip
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = extras.translationBg,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Translate,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Tap any paragraph to reveal inline ${prefs.translationDirection.label} translation.",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                        if (prefs.showQuickTakeHints) {
+                            Text(
+                                text = buildString {
+                                    if (prefs.tapToTranslateEnabled) {
+                                        append("Tap any paragraph for Hindi · ")
+                                    }
+                                    append("Long-press to highlight & note")
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
 
                 items(article.paragraphs, key = { it.index }) { block ->
-                    val isShown = bilingualAllMode || revealedIndices[block.index] == true
+                    val isShown = revealedIndices[block.index] == true
+                    val highlight = highlightMap[block.index]
                     val translationText = if (prefs.translationDirection == TranslationDirection.EN_TO_HI) {
                         block.cachedTranslationHi ?: liveTranslations[block.index]
                     } else {
@@ -330,14 +384,29 @@ fun ReaderScreen(
                     val isLoading = loadingIndices[block.index] == true
                     val errorMsg = errorIndices[block.index]
 
+                    val bgColor = when {
+                        highlight != null && extras.isEInk -> Color(0xFFEDEDED)
+                        highlight != null -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        else -> Color.Transparent
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                toggleParagraphTranslation(block.index, block.text, block.cachedTranslationHi)
-                            }
-                            .padding(vertical = 2.dp),
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(bgColor)
+                            .combinedClickable(
+                                onClick = {
+                                    if (prefs.tapToTranslateEnabled) {
+                                        toggleParagraphTranslation(block.index, block.text, block.cachedTranslationHi)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptics?.longPress()
+                                    highlightTarget = block
+                                }
+                            )
+                            .padding(horizontal = if (highlight != null) 10.dp else 0.dp, vertical = if (highlight != null) 6.dp else 2.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
@@ -345,13 +414,33 @@ fun ReaderScreen(
                             fontFamily = bodyFont,
                             fontSize = prefs.fontSizeSp.sp,
                             lineHeight = bodyLineHeight,
+                            textDecoration = if (highlight != null && extras.isEInk) TextDecoration.Underline else TextDecoration.None,
                             color = MaterialTheme.colorScheme.onBackground
                         )
 
+                        if (highlight != null && highlight.note.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.EditNote,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = highlight.note,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
                         AnimatedVisibility(
-                            visible = isShown,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
+                            visible = isShown && prefs.tapToTranslateEnabled,
+                            enter = if (extras.isEInk) fadeIn(tween(0)) else expandVertically() + fadeIn(),
+                            exit = if (extras.isEInk) fadeOut(tween(0)) else shrinkVertically() + fadeOut()
                         ) {
                             Row(
                                 modifier = Modifier
@@ -373,42 +462,27 @@ fun ReaderScreen(
                                         .background(extras.translationBorder)
                                 )
                                 when {
-                                    isLoading -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                            Text(
-                                                text = "Translating…",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    !translationText.isNullOrBlank() -> {
-                                        Text(
-                                            text = translationText,
-                                            fontSize = (prefs.fontSizeSp - 1f).sp,
-                                            lineHeight = (prefs.fontSizeSp * 1.6f).sp,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-
-                                    errorMsg != null -> {
-                                        Text(
-                                            text = errorMsg,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    isLoading -> InlineTranslationSkeleton()
+                                    !translationText.isNullOrBlank() -> Text(
+                                        text = translationText,
+                                        fontSize = (prefs.fontSizeSp - 0.5f).sp,
+                                        lineHeight = (prefs.fontSizeSp * 1.75f).sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    errorMsg != null -> Text(
+                                        text = errorMsg,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
+                    }
+                }
+
+                if (isFetchingBody) {
+                    item(key = "body_skeleton") {
+                        ReaderBodySkeleton(modifier = Modifier.padding(vertical = 8.dp))
                     }
                 }
 
@@ -421,7 +495,7 @@ fun ReaderScreen(
                     ) {
                         CalmDivider()
                         Text(
-                            text = "END OF ARTICLE",
+                            text = if (article.isResearchPaper) "END OF PAPER SUMMARY" else "END OF ARTICLE",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -430,6 +504,7 @@ fun ReaderScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.clickable {
+                                    haptics?.confirm()
                                     onExportEpub(article, true)
                                 }
                             ) {
@@ -439,7 +514,7 @@ fun ReaderScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text("Export EPUB (Kindle)", style = MaterialTheme.typography.titleSmall)
+                                    Text("Export EPUB", style = MaterialTheme.typography.titleSmall)
                                 }
                             }
 
@@ -447,6 +522,7 @@ fun ReaderScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.clickable {
+                                    haptics?.tap()
                                     runCatching {
                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(article.url))
                                         context.startActivity(intent)
@@ -459,7 +535,7 @@ fun ReaderScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text("Original", style = MaterialTheme.typography.titleSmall)
+                                    Text(if (article.isResearchPaper) "Open Paper" else "Original", style = MaterialTheme.typography.titleSmall)
                                 }
                             }
                         }
@@ -468,48 +544,50 @@ fun ReaderScreen(
             }
         }
 
-        // Calm floating reader toolbar (NO audio Listen / TTS button!)
-        Surface(
+        // Auto-hiding calm floating reader toolbar (NO audio TTS, NO clutter!)
+        AnimatedVisibility(
+            visible = toolbarVisible,
+            enter = if (extras.isEInk) fadeIn(tween(0)) else slideInVertically { it } + fadeIn(),
+            exit = if (extras.isEInk) fadeOut(tween(0)) else slideOutVertically { it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 14.dp, start = 20.dp, end = 20.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = calmCardBorder(),
-            shadowElevation = if (extras.isEInk) 0.dp else 6.dp
+                .padding(bottom = 14.dp, start = 20.dp, end = 20.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = calmCardBorder(),
+                shadowElevation = if (extras.isEInk) 0.dp else 8.dp
             ) {
-                IconButton(onClick = { showSettingsSheet = true }) {
-                    Icon(Icons.Outlined.TextFields, contentDescription = "Typography & theme")
-                }
-                IconButton(onClick = { onQuickTake(article) }) {
-                    Icon(Icons.Outlined.AutoAwesome, contentDescription = "Quick Take")
-                }
-                IconButton(onClick = {
-                    val nextDir = if (prefs.translationDirection == TranslationDirection.EN_TO_HI) {
-                        TranslationDirection.HI_TO_EN
-                    } else {
-                        TranslationDirection.EN_TO_HI
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(onClick = { haptics?.tick(); showSettingsSheet = true }) {
+                        Icon(Icons.Outlined.TextFields, contentDescription = "Typography & theme")
                     }
-                    onTranslationDirChange(nextDir)
-                }) {
-                    Icon(Icons.Outlined.Translate, contentDescription = "Toggle EN/HI direction")
-                }
-                IconButton(onClick = { onExportEpub(article, bilingualAllMode) }) {
-                    Icon(Icons.Outlined.FileDownload, contentDescription = "Export EPUB")
-                }
-                IconButton(onClick = { onToggleSave(article) }) {
-                    Icon(
-                        imageVector = if (article.isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                        contentDescription = "Save article",
-                        tint = if (article.isSaved) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface
-                    )
+                    IconButton(onClick = { haptics?.tick(); onQuickTake(article) }) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = "Quick Take")
+                    }
+                    IconButton(onClick = {
+                        haptics?.tap()
+                        article.paragraphs.firstOrNull()?.let { highlightTarget = it }
+                    }) {
+                        Icon(Icons.Outlined.EditNote, contentDescription = "Highlight & Note")
+                    }
+                    IconButton(onClick = { haptics?.confirm(); onExportEpub(article, true) }) {
+                        Icon(Icons.Outlined.FileDownload, contentDescription = "Export EPUB")
+                    }
+                    IconButton(onClick = { haptics?.confirm(); onToggleSave(article) }) {
+                        Icon(
+                            imageVector = if (article.isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = "Save article",
+                            tint = if (article.isSaved) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -519,12 +597,63 @@ fun ReaderScreen(
         ReaderSettingsSheet(
             prefs = prefs,
             onDismiss = { showSettingsSheet = false },
-            onThemeChange = onThemeChange,
-            onFontChange = onFontChange,
+            onThemeChange = { haptics?.tick(); onThemeChange(it) },
+            onFontChange = { haptics?.tick(); onFontChange(it) },
             onFontSizeChange = onFontSizeChange,
             onLineHeightChange = onLineHeightChange,
             onMarginChange = onMarginChange,
-            onTranslationDirChange = onTranslationDirChange
+            onTranslationDirChange = { haptics?.tick(); onTranslationDirChange(it) }
+        )
+    }
+
+    highlightTarget?.let { block ->
+        val existing = highlightMap[block.index]
+        var noteText by remember(block.index) { mutableStateOf(existing?.note.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { highlightTarget = null },
+            title = { Text(if (existing == null) "Highlight & Note" else "Edit Highlight") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "\"${block.text.take(180)}${if (block.text.length > 180) "…" else ""}\"",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        label = { Text("Personal note (optional)") },
+                        placeholder = { Text("Key takeaway or citation thought…") },
+                        minLines = 2,
+                        maxLines = 4
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    haptics?.confirm()
+                    onSaveHighlight(article, block.index, block.text, noteText)
+                    highlightTarget = null
+                }) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (existing != null) {
+                        TextButton(onClick = {
+                            haptics?.reject()
+                            onDeleteHighlight(existing.id)
+                            highlightTarget = null
+                        }) {
+                            Text("Remove")
+                        }
+                    }
+                    TextButton(onClick = { highlightTarget = null }) {
+                        Text("Cancel")
+                    }
+                }
+            }
         )
     }
 }

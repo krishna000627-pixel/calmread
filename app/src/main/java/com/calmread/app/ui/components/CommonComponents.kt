@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -18,10 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.SubcomposeAsyncImage
 import com.calmread.app.ui.theme.EditorialSerif
 import com.calmread.app.ui.theme.LocalCalmReadExtras
 import java.text.SimpleDateFormat
@@ -29,6 +34,7 @@ import java.util.Date
 import java.util.Locale
 
 fun formatRelativeTime(timestampMs: Long): String {
+    if (timestampMs <= 0L) return "Never synced"
     val diff = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
     val mins = diff / 60_000L
     val hours = mins / 60L
@@ -46,6 +52,9 @@ fun formatRelativeTime(timestampMs: Long): String {
 fun formatTimelineDate(timestampMs: Long): String =
     SimpleDateFormat("EEE, MMM d · h:mm a", Locale.ENGLISH).format(Date(timestampMs))
 
+fun formatEditionDate(): String =
+    SimpleDateFormat("EEEE, MMMM d", Locale.ENGLISH).format(Date())
+
 @Composable
 fun CalmDivider(modifier: Modifier = Modifier) {
     val extras = LocalCalmReadExtras.current
@@ -57,7 +66,7 @@ fun CalmDivider(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun calmCardBorder(): BorderStroke? {
+fun calmCardBorder(): BorderStroke {
     val extras = LocalCalmReadExtras.current
     return if (extras.isEInk) BorderStroke(1.dp, Color.Black)
     else BorderStroke(0.75.dp, extras.hairline)
@@ -119,14 +128,59 @@ fun SourceBadge(
     )
 }
 
+/**
+ * Displays real RSS cover photography via Coil 3 (automatically grayscale in E-Ink mode),
+ * falling back cleanly to a calm editorial monogram tile when no image is provided.
+ */
 @Composable
-fun EditorialThumb(
+fun ArticleCoverImage(
+    imageUrl: String?,
     sourceName: String,
     paletteHex: Long,
     width: Dp,
     height: Dp,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 10.dp
+    cornerRadius: Dp = 12.dp
+) {
+    val extras = LocalCalmReadExtras.current
+    val shape = RoundedCornerShape(cornerRadius)
+    val grayscaleFilter = if (extras.isEInk) {
+        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+    } else null
+
+    Box(
+        modifier = modifier
+            .size(width = width, height = height)
+            .clip(shape)
+            .then(if (extras.isEInk) Modifier.border(1.dp, Color.Black, shape) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!imageUrl.isNullOrBlank()) {
+            SubcomposeAsyncImage(
+                model = imageUrl,
+                contentDescription = sourceName,
+                contentScale = ContentScale.Crop,
+                colorFilter = grayscaleFilter,
+                modifier = Modifier.fillMaxSize(),
+                loading = {
+                    Box(modifier = Modifier.fillMaxSize().background(rememberSkeletonBrush()))
+                },
+                error = {
+                    MonogramTile(sourceName, paletteHex, width, height)
+                }
+            )
+        } else {
+            MonogramTile(sourceName, paletteHex, width, height)
+        }
+    }
+}
+
+@Composable
+private fun MonogramTile(
+    sourceName: String,
+    paletteHex: Long,
+    width: Dp,
+    height: Dp
 ) {
     val extras = LocalCalmReadExtras.current
     val base = if (extras.isEInk) Color(0xFFF3F3F3) else Color(paletteHex)
@@ -137,21 +191,11 @@ fun EditorialThumb(
         .ifBlank { "CR" }
 
     Box(
-        modifier = modifier
-            .size(width = width, height = height)
-            .clip(RoundedCornerShape(cornerRadius))
-            .then(
-                if (extras.isEInk) {
-                    Modifier
-                        .background(Color.White)
-                        .border(1.dp, Color.Black, RoundedCornerShape(cornerRadius))
-                } else {
-                    Modifier.background(
-                        Brush.linearGradient(
-                            colors = listOf(base, base.copy(alpha = 0.72f))
-                        )
-                    )
-                }
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                if (extras.isEInk) Brush.linearGradient(listOf(Color.White, Color(0xFFEDEDED)))
+                else Brush.linearGradient(listOf(base, base.copy(alpha = 0.76f)))
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -160,7 +204,7 @@ fun EditorialThumb(
             fontFamily = EditorialSerif,
             fontSize = (minOf(width.value, height.value) * 0.34f).sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (extras.isEInk) Color.Black else Color.White.copy(alpha = 0.9f),
+            color = if (extras.isEInk) Color.Black else Color.White.copy(alpha = 0.92f),
             letterSpacing = 1.sp
         )
     }

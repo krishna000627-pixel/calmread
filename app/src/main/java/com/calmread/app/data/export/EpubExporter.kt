@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import com.calmread.app.domain.model.Article
+import com.calmread.app.domain.model.Highlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -18,14 +19,15 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Generates clean, high-contrast EPUB files optimized for Kindle, Kobo, and E-Ink readers.
- * Built natively with ZipOutputStream so there are zero extra dependencies.
+ * Includes optional inline Hindi translations and saved Highlights & Notes.
  */
 object EpubExporter {
 
     suspend fun createEpubFile(
         context: Context,
         article: Article,
-        includeInlineHindi: Boolean
+        includeInlineHindi: Boolean,
+        highlights: List<Highlight> = emptyList()
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val exportDir = File(context.cacheDir, "epub_exports").apply { mkdirs() }
@@ -44,6 +46,15 @@ object EpubExporter {
                     append("<p>${escapeXml(p.text)}</p>\n")
                     if (includeInlineHindi && !p.cachedTranslationHi.isNullOrBlank()) {
                         append("<p class=\"hi\">${escapeXml(p.cachedTranslationHi)}</p>\n")
+                    }
+                }
+                if (highlights.isNotEmpty()) {
+                    append("<hr/><h2>Highlights &amp; Notes</h2>\n")
+                    highlights.forEach { h ->
+                        append("<blockquote>${escapeXml(h.quoteText)}</blockquote>\n")
+                        if (h.note.isNotBlank()) {
+                            append("<p class=\"note\">Note: ${escapeXml(h.note)}</p>\n")
+                        }
                     }
                 }
             }
@@ -72,11 +83,14 @@ object EpubExporter {
                 body { font-family: Georgia, serif; line-height: 1.65; margin: 5%; color: #000000; }
                 .meta { font-family: sans-serif; font-size: 0.78em; letter-spacing: 0.06em; text-transform: uppercase; color: #333333; margin-bottom: 0.6em; }
                 h1 { font-size: 1.55em; line-height: 1.25; margin: 0.2em 0 0.5em 0; }
+                h2 { font-size: 1.15em; margin-top: 1.2em; }
                 .subtitle { font-style: italic; font-size: 1.05em; color: #222222; margin-bottom: 0.6em; }
                 .author { font-family: sans-serif; font-size: 0.85em; margin-bottom: 1em; }
                 hr { border: none; border-top: 1px solid #000000; margin: 1.2em 0; }
                 p { margin: 0 0 1em 0; text-align: left; }
                 p.hi { border-left: 2px solid #000000; padding-left: 0.8em; font-size: 0.94em; color: #222222; margin-top: -0.4em; }
+                blockquote { border-left: 3px solid #000000; padding-left: 0.8em; margin: 0.8em 0; font-style: italic; }
+                p.note { font-family: sans-serif; font-size: 0.85em; color: #333333; margin-top: -0.4em; }
                 .footer { font-family: sans-serif; font-size: 0.72em; color: #444444; margin-top: 2em; border-top: 1px solid #999999; padding-top: 0.8em; }
             """.trimIndent()
 
@@ -128,7 +142,6 @@ object EpubExporter {
             """.trimIndent()
 
             ZipOutputStream(FileOutputStream(file)).use { zip ->
-                // EPUB spec requires `mimetype` first and uncompressed (STORED)
                 val mimeBytes = "application/epub+zip".toByteArray(Charsets.US_ASCII)
                 val mimeEntry = ZipEntry("mimetype").apply {
                     method = ZipEntry.STORED

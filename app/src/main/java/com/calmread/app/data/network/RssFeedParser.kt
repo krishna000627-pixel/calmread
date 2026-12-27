@@ -20,6 +20,7 @@ data class ParsedRssArticle(
     val subtitle: String,
     val author: String,
     val url: String,
+    val imageUrl: String?,
     val publishedAt: Long,
     val paragraphs: List<String>,
     val tags: List<String>
@@ -27,34 +28,62 @@ data class ParsedRssArticle(
 
 data class ParsedFeedResult(
     val feedTitle: String,
+    val resolvedFeedUrl: String,
     val siteUrl: String,
     val items: List<ParsedRssArticle>
 )
 
 class RssFeedParser(
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 ) {
-    suspend fun fetchAndParse(feedUrl: String): Result<ParsedFeedResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val request = Request.Builder()
-                .url(feedUrl.trim())
-                .header("User-Agent", "CalmRead/1.0 (+Android RSS Reader)")
-                .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("Feed returned HTTP ${response.code}")
+    suspend fun fetchAndParse(feedUrl: String, allowAutoDiscovery: Boolean = false): Result<ParsedFeedResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val rawBody = fetchText(feedUrl.trim())
+                val looksXml = rawBody.trimStart('\uFEFF', ' ', '\n', '\r', '\t').let {
+                    it.startsWith("<?xml") || it.contains("<rss", ignoreCase = true) ||
+                        it.contains("<feed", ignoreCase = true) || it.contains("<rdf:RDF", ignoreCase = true)
                 }
-                val xml = response.body?.string().orEmpty()
-                if (xml.isBlank()) error("Empty response from feed")
-                parseXml(xml, feedUrl)
+
+                if (!looksXml && allowAutoDiscovery) {
+                    val discovered = discoverFeedUrl(rawBody, feedUrl.trim())
+                        ?: error("No RSS or Atom feed found at that URL")
+                    val discoveredBody = fetchText(discovered)
+                    return@runCatching parseXml(discoveredBody, discovered)
+                }
+
+                if (!looksXml) error("URL did not return valid RSS/Atom XML")
+                parseXml(rawBody, feedUrl.trim())
             }
         }
+
+    private fun fetchText(url: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "CalmRead/1.1 (+Android Calm RSS Reader)")
+            .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.8")
+            .build()
+
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code}")
+            val body = response.body?.string().orEmpty()
+            if (body.isBlank()) error("Empty response")
+            body
+        }
+    }
+
+    private fun discoverFeedUrl(html: String, baseUrl: String): String? {
+        val doc = Jsoup.parse(html, baseUrl)
+        val link = doc.selectFirst(
+            "link[rel=alternate][type=application/rss+xml], " +
+                "link[rel=alternate][type=application/atom+xml], " +
+                "link[rel=alternate][type=application/rdf+xml]"
+        ) ?: return null
+        return link.absUrl("href").takeIf { it.isNotBlank() }
     }
 
     internal fun parseXml(xml: String, fallbackUrl: String): ParsedFeedResult {
@@ -76,6 +105,7 @@ class RssFeedParser(
         var itemDateRaw = ""
         var itemSummary = ""
         var itemContent = ""
+        var itemImageUrl: String? = null
         val itemTags = mutableListOf<String>()
 
         var eventType = parser.eventType
@@ -92,20 +122,50 @@ class RssFeedParser(
                         itemDateRaw = ""
                         itemSummary = ""
                         itemContent = ""
+                        itemImageUrl = null
                         itemTags.clear()
                     } else if (currentTag == "link") {
                         val href = parser.getAttributeValue(null, "href")
                         val rel = parser.getAttributeValue(null, "rel")
+                        val type = parser.getAttributeValue(null, "type")
                         if (inItem) {
-                            if (!href.isNullOrBlank() && (rel.isNullOrBlank() || rel == "alternate")) {
+                            if (!href.isNullOrBlank() && type?.startsWith("image/") == true && itemImageUrl == null) {
+                                itemImageUrl = sanitizeImageUrl(href)
+                            } else if (!href.isNullOrBlank() && (rel.isNullOrBlank() || rel == "alternate")) {
                                 itemLink = href
                             }
                         } else if (!href.isNullOrBlank() && (rel.isNullOrBlank() || rel == "alternate")) {
                             siteUrl = href
                         }
-                    } else if (inItem && currentTag == "category") {
-                        val term = parser.getAttributeValue(null, "term")
-                        if (!term.isNullOrBlank()) itemTags.add(term.trim())
+                    } else if (inItem) {
+                        when (currentTag) {
+                            "category" -> {
+                                val term = parser.getAttributeValue(null, "term")
+                                if (!term.isNullOrBlank()) itemTags.add(term.trim())
+                            }
+                            "media:content", "media:thumbnail" -> {
+                                if (itemImageUrl == null) {
+                                    val medium = parser.getAttributeValue(null, "medium")
+                                    val type = parser.getAttributeValue(null, "type")
+                                    val url = parser.getAttributeValue(null, "url")
+                                    if (!url.isNullOrBlank() &&
+                                        (medium == null || medium == "image") &&
+                                        (type == null || type.startsWith("image/"))
+                                    ) {
+                                        itemImageUrl = sanitizeImageUrl(url)
+                                    }
+                                }
+                            }
+                            "enclosure" -> {
+                                if (itemImageUrl == null) {
+                                    val type = parser.getAttributeValue(null, "type").orEmpty()
+                                    val url = parser.getAttributeValue(null, "url")
+                                    if (!url.isNullOrBlank() && type.startsWith("image/")) {
+                                        itemImageUrl = sanitizeImageUrl(url)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -136,10 +196,14 @@ class RssFeedParser(
                     if (inItem && (endName == "item" || endName == "entry")) {
                         val cleanTitle = cleanPlainText(itemTitle).ifBlank { "Untitled Article" }
                         val richBody = if (itemContent.length > itemSummary.length) itemContent else itemSummary
+                        if (itemImageUrl == null) {
+                            itemImageUrl = extractFirstImage(richBody) ?: extractFirstImage(itemSummary)
+                        }
                         val paragraphs = extractParagraphs(richBody)
                         val subtitle = cleanPlainText(itemSummary)
+                            .replace(Regex("^arXiv:\\S+\\s*Announce Type:[^.]*\\.?\\s*Abstract:\\s*", RegexOption.IGNORE_CASE), "")
                             .ifBlank { paragraphs.firstOrNull().orEmpty() }
-                            .take(180)
+                            .take(200)
                         val finalLink = itemLink.ifBlank { fallbackUrl }
                         val id = stableHash("$finalLink|$cleanTitle")
 
@@ -148,11 +212,12 @@ class RssFeedParser(
                                 id = id,
                                 title = cleanTitle,
                                 subtitle = subtitle,
-                                author = itemAuthor.ifBlank { feedTitle.ifBlank { "Staff Reporter" } },
+                                author = itemAuthor.ifBlank { feedTitle.ifBlank { "Staff Reporter" } }.take(64),
                                 url = finalLink,
+                                imageUrl = itemImageUrl,
                                 publishedAt = parseDate(itemDateRaw),
                                 paragraphs = if (paragraphs.isEmpty()) listOf(subtitle.ifBlank { cleanTitle }) else paragraphs,
-                                tags = itemTags.distinct().take(3)
+                                tags = itemTags.distinct().filter { it.length in 2..20 }.take(3)
                             )
                         )
                         inItem = false
@@ -165,24 +230,50 @@ class RssFeedParser(
 
         return ParsedFeedResult(
             feedTitle = feedTitle.ifBlank { "RSS Feed" },
+            resolvedFeedUrl = fallbackUrl,
             siteUrl = siteUrl,
-            items = items.take(20)
+            items = items.take(18)
         )
+    }
+
+    private fun extractFirstImage(rawHtml: String): String? {
+        if (rawHtml.isBlank() || !rawHtml.contains("<img", ignoreCase = true)) return null
+        val doc = Jsoup.parseBodyFragment(rawHtml)
+        for (img in doc.select("img")) {
+            val src = img.attr("src").ifBlank { img.attr("data-src") }
+            val widthAttr = img.attr("width").toIntOrNull()
+            if (widthAttr != null && widthAttr < 80) continue
+            val clean = sanitizeImageUrl(src)
+            if (clean != null) return clean
+        }
+        return null
+    }
+
+    private fun sanitizeImageUrl(raw: String): String? {
+        val url = raw.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        val lower = url.lowercase(Locale.ROOT)
+        val blocked = listOf("pixel", "spacer", "1x1", "doubleclick", "tracking", "feedburner", "ads/", "badge")
+        if (blocked.any { lower.contains(it) }) return null
+        return url.replace("http://", "https://")
     }
 
     private fun extractParagraphs(rawHtml: String): List<String> {
         if (rawHtml.isBlank()) return emptyList()
-        val doc = Jsoup.parseBodyFragment(rawHtml)
-        doc.select("script, style, nav, footer, aside, iframe, form").remove()
+        val cleanedHtml = rawHtml
+            .replace(Regex("arXiv:\\S+\\s*Announce Type:.*?Abstract:\\s*", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
+        val doc = Jsoup.parseBodyFragment(cleanedHtml)
+        doc.select("script, style, nav, footer, aside, iframe, form, figure, figcaption").remove()
         val blocks = doc.select("p, blockquote, li")
             .map { it.text().trim() }
             .filter { it.length >= 25 }
-        if (blocks.isNotEmpty()) return blocks.take(40)
+        if (blocks.isNotEmpty()) return blocks.take(45)
         val plain = doc.text().trim()
+        if (plain.isBlank()) return emptyList()
         return plain.split(Regex("(?<=\\.)\\s+(?=[A-Z])"))
             .chunked(2)
             .map { it.joinToString(" ").trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.length >= 20 }
     }
 
     private fun cleanPlainText(raw: String): String =
@@ -196,6 +287,7 @@ class RssFeedParser(
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
             "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
             "yyyy-MM-dd HH:mm:ss"
         )
         for (pattern in patterns) {

@@ -10,9 +10,10 @@ import androidx.room.RoomDatabase
         FolderEntity::class,
         FeedSourceEntity::class,
         StoryClusterEntity::class,
-        ArticleEntity::class
+        ArticleEntity::class,
+        HighlightEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class CalmReadDatabase : RoomDatabase() {
@@ -20,6 +21,7 @@ abstract class CalmReadDatabase : RoomDatabase() {
     abstract fun feedDao(): FeedDao
     abstract fun storyClusterDao(): StoryClusterDao
     abstract fun articleDao(): ArticleDao
+    abstract fun highlightDao(): HighlightDao
 
     companion object {
         @Volatile

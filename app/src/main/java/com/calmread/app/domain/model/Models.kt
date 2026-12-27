@@ -20,12 +20,12 @@ enum class StartScreen(val label: String, val route: String) {
     SAVED("Saved", "saved")
 }
 
-enum class ReaderThemeMode(val label: String) {
-    SYSTEM("System"),
-    LIGHT("Light"),
-    SEPIA("Sepia"),
-    DARK("Dark"),
-    E_INK("E-Ink")
+enum class ReaderThemeMode(val label: String, val subtitle: String) {
+    SYSTEM("System", "Matches device"),
+    LIGHT("Paper", "Warm daylight"),
+    SEPIA("Sepia", "Archival cream"),
+    DARK("Night", "Low-strain slate"),
+    E_INK("E-Ink", "Crisp monochrome")
 }
 
 enum class ReaderFont(val label: String) {
@@ -34,9 +34,9 @@ enum class ReaderFont(val label: String) {
     MONO("Typewriter Mono")
 }
 
-enum class TranslationDirection(val label: String, val sourceCode: String, val targetCode: String) {
-    EN_TO_HI("English → Hindi", "en", "hi"),
-    HI_TO_EN("Hindi → English", "hi", "en")
+enum class TranslationDirection(val label: String, val shortLabel: String, val sourceCode: String, val targetCode: String) {
+    EN_TO_HI("English → Hindi", "EN → HI", "en", "hi"),
+    HI_TO_EN("Hindi → English", "HI → EN", "hi", "en")
 }
 
 data class UserPreferences(
@@ -48,8 +48,11 @@ data class UserPreferences(
     val fontSizeSp: Float = 18f,
     val lineHeightMultiplier: Float = 1.65f,
     val marginHorizontalDp: Float = 22f,
+    val tapToTranslateEnabled: Boolean = true,
     val translationDirection: TranslationDirection = TranslationDirection.EN_TO_HI,
     val showQuickTakeHints: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val autoPruneDays: Int = 14,
     val pinnedFolderId: String? = null
 )
 
@@ -59,17 +62,23 @@ data class Folder(
     val iconEmoji: String,
     val accentHex: Long,
     val feedCount: Int = 0,
+    val activeFeedCount: Int = 0,
     val unreadCount: Int = 0
 )
 
 data class FeedSource(
     val id: String,
     val title: String,
+    val description: String = "",
     val url: String,
     val folderId: String,
     val siteUrl: String = "",
     val lastSyncedAt: Long = 0L,
-    val badgeColorHex: Long = 0xFF3A5A6BL
+    val badgeColorHex: Long = 0xFF3A5A6BL,
+    val isEnabled: Boolean = true,
+    val isResearchSource: Boolean = false,
+    val lastError: String? = null,
+    val articleCount: Int = 0
 )
 
 data class ParagraphBlock(
@@ -89,6 +98,7 @@ data class Article(
     val subtitle: String,
     val author: String,
     val url: String,
+    val imageUrl: String? = null,
     val publishedAt: Long,
     val readingMinutes: Int,
     val tags: List<String>,
@@ -98,7 +108,22 @@ data class Article(
     val coverPaletteHex: Long,
     val isRead: Boolean = false,
     val isSaved: Boolean = false,
-    val isOfflineReady: Boolean = true
+    val isOfflineReady: Boolean = true,
+    val isResearchPaper: Boolean = false,
+    val scrollIndex: Int = 0,
+    val scrollOffset: Int = 0,
+    val readProgress: Float = 0f
+)
+
+data class Highlight(
+    val id: String,
+    val articleId: String,
+    val articleTitle: String,
+    val sourceName: String,
+    val paragraphIndex: Int,
+    val quoteText: String,
+    val note: String,
+    val createdAt: Long
 )
 
 data class StoryCluster(

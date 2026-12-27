@@ -4,6 +4,7 @@ import com.calmread.app.data.local.ArticleEntity
 import com.calmread.app.data.local.CalmReadDatabase
 import com.calmread.app.data.local.FeedSourceEntity
 import com.calmread.app.data.local.FolderEntity
+import com.calmread.app.data.local.HighlightEntity
 import com.calmread.app.data.local.PreferencesStore
 import com.calmread.app.data.network.ArticleExtractor
 import com.calmread.app.data.network.RssFeedParser
@@ -13,11 +14,15 @@ import com.calmread.app.data.seed.SeedData
 import com.calmread.app.domain.model.Article
 import com.calmread.app.domain.model.FeedSource
 import com.calmread.app.domain.model.Folder
+import com.calmread.app.domain.model.Highlight
 import com.calmread.app.domain.model.ParagraphBlock
 import com.calmread.app.domain.model.StoryCluster
 import com.calmread.app.domain.model.TranslationDirection
 import com.calmread.app.domain.model.UserPreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -36,16 +41,19 @@ class CalmReadRepository(
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
         if (db.folderDao().count() == 0) {
             db.folderDao().upsertAll(SeedData.folders)
-            db.feedDao().upsertAll(SeedData.feeds)
-            db.storyClusterDao().upsertAll(SeedData.clusters)
         }
-        if (db.articleDao().count() == 0) {
-            db.articleDao().insertAllIgnore(SeedData.articles)
-        }
+        // Always ensure our curated free RSS catalog exists (ignore keeps user toggles intact)
+        db.feedDao().insertAllIgnore(SeedData.feeds)
+        db.articleDao().removeLegacyMockArticles()
     }
 
-    val articlesFlow: Flow<List<Article>> = db.articleDao().observeAll().map { list ->
-        list.map { it.toDomain() }
+    val articlesFlow: Flow<List<Article>> = combine(
+        db.articleDao().observeAll(),
+        db.feedDao().observeEnabledIds()
+    ) { list, enabledIds ->
+        val enabledSet = enabledIds.toSet()
+        list.filter { it.feedId in enabledSet || it.isSaved }
+            .map { it.toDomain() }
     }
 
     val clustersFlow: Flow<List<StoryCluster>> = combine(
@@ -55,7 +63,7 @@ class CalmReadRepository(
         val grouped = articles.filter { it.storyClusterId != null }.groupBy { it.storyClusterId }
         clusterEntities.mapNotNull { entity ->
             val clusterArticles = grouped[entity.id].orEmpty()
-            if (clusterArticles.isEmpty()) null
+            if (clusterArticles.size < 2) null
             else StoryCluster(
                 id = entity.id,
                 title = entity.title,
@@ -74,31 +82,50 @@ class CalmReadRepository(
         db.feedDao().observeAll(),
         db.articleDao().observeAll()
     ) { folderEntities, feeds, articles ->
+        val enabledSet = feeds.filter { it.isEnabled }.map { it.id }.toSet()
         folderEntities.map { f ->
+            val folderFeeds = feeds.filter { it.folderId == f.id }
             Folder(
                 id = f.id,
                 name = f.name,
                 iconEmoji = f.iconEmoji,
                 accentHex = f.accentHex,
-                feedCount = feeds.count { it.folderId == f.id },
-                unreadCount = articles.count { it.folderId == f.id && !it.isRead }
+                feedCount = folderFeeds.size,
+                activeFeedCount = folderFeeds.count { it.isEnabled },
+                unreadCount = articles.count { it.folderId == f.id && it.feedId in enabledSet && !it.isRead }
             )
         }
     }
 
-    val feedsFlow: Flow<List<FeedSource>> = db.feedDao().observeAll().map { list ->
+    val feedsFlow: Flow<List<FeedSource>> = combine(
+        db.feedDao().observeAll(),
+        db.articleDao().observeAll()
+    ) { list, articles ->
+        val counts = articles.groupingBy { it.feedId }.eachCount()
         list.map {
             FeedSource(
                 id = it.id,
                 title = it.title,
+                description = it.description,
                 url = it.url,
                 folderId = it.folderId,
                 siteUrl = it.siteUrl,
                 lastSyncedAt = it.lastSyncedAt,
-                badgeColorHex = it.badgeColorHex
+                badgeColorHex = it.badgeColorHex,
+                isEnabled = it.isEnabled,
+                isResearchSource = it.isResearchSource,
+                lastError = it.lastError,
+                articleCount = counts[it.id] ?: 0
             )
         }
     }
+
+    val highlightsFlow: Flow<List<Highlight>> = db.highlightDao().observeAll().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    fun observeHighlightsForArticle(articleId: String): Flow<List<Highlight>> =
+        db.highlightDao().observeForArticle(articleId).map { list -> list.map { it.toDomain() } }
 
     fun observeArticle(id: String): Flow<Article?> =
         db.articleDao().observeById(id).map { it?.toDomain() }
@@ -111,12 +138,25 @@ class CalmReadRepository(
         db.articleDao().setRead(articleId, isRead)
     }
 
+    suspend fun saveScrollProgress(articleId: String, index: Int, offset: Int, progress: Float) =
+        withContext(Dispatchers.IO) {
+            db.articleDao().saveScrollProgress(articleId, index, offset, progress.coerceIn(0f, 1f))
+        }
+
     suspend fun markClusterRead(clusterId: String) = withContext(Dispatchers.IO) {
         db.articleDao().markClusterRead(clusterId)
     }
 
     suspend fun markFolderRead(folderId: String) = withContext(Dispatchers.IO) {
         db.articleDao().markFolderRead(folderId)
+    }
+
+    suspend fun setFeedEnabled(feedId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+        db.feedDao().setEnabled(feedId, enabled)
+    }
+
+    suspend fun setFolderFeedsEnabled(folderId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+        db.feedDao().setFolderEnabled(folderId, enabled)
     }
 
     suspend fun addFolder(name: String, emoji: String, accentHex: Long) = withContext(Dispatchers.IO) {
@@ -126,60 +166,38 @@ class CalmReadRepository(
         db.folderDao().upsert(FolderEntity(id, name.trim(), emoji, accentHex))
     }
 
-    suspend fun deleteFolder(folderId: String) = withContext(Dispatchers.IO) {
-        db.folderDao().deleteById(folderId)
-    }
-
     suspend fun addFeed(url: String, folderId: String, customTitle: String? = null): Result<String> =
         withContext(Dispatchers.IO) {
             val normalizedUrl = url.trim().let {
                 if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
             }
-            val parsed = rssParser.fetchAndParse(normalizedUrl)
+            val parsed = rssParser.fetchAndParse(normalizedUrl, allowAutoDiscovery = true)
             parsed.map { result ->
                 val feedId = "f_${UUID.randomUUID().toString().take(8)}"
                 val title = customTitle?.takeIf { it.isNotBlank() } ?: result.feedTitle
                 val palette = accentPalette.random()
+                val isResearch = folderId == "research" || normalizedUrl.contains("arxiv") ||
+                    normalizedUrl.contains("sciencedaily") || normalizedUrl.contains("phys.org")
                 val feedEntity = FeedSourceEntity(
                     id = feedId,
                     title = title,
-                    url = normalizedUrl,
+                    description = "Custom RSS subscription",
+                    url = result.resolvedFeedUrl,
                     folderId = folderId,
                     siteUrl = result.siteUrl,
                     lastSyncedAt = System.currentTimeMillis(),
-                    badgeColorHex = palette
+                    badgeColorHex = palette,
+                    isEnabled = true,
+                    isResearchSource = isResearch
                 )
                 db.feedDao().upsert(feedEntity)
 
                 val newArticles = result.items.map { item ->
-                    val words = item.paragraphs.sumOf { it.split(" ").size }
-                    val bullets = buildQuickTake(item.paragraphs, item.subtitle)
-                    ArticleEntity(
-                        id = item.id,
-                        storyClusterId = null,
-                        feedId = feedId,
-                        sourceName = title,
-                        sourceAccentHex = palette,
-                        title = item.title,
-                        titleHi = null,
-                        subtitle = item.subtitle,
-                        author = item.author,
-                        url = item.url,
-                        publishedAt = item.publishedAt,
-                        readingMinutes = (words / 180).coerceAtLeast(1),
-                        tagsJoined = Encoding.join(item.tags.ifEmpty { listOf("RSS") }),
-                        folderId = folderId,
-                        quickTakeJoined = Encoding.join(bullets),
-                        paragraphsEncoded = Encoding.join(item.paragraphs),
-                        translationsHiEncoded = "",
-                        coverPaletteHex = palette,
-                        isRead = false,
-                        isSaved = false,
-                        isOfflineReady = true
-                    )
+                    itemToEntity(item, feedId, title, palette, folderId, isResearch)
                 }
                 db.articleDao().insertAllIgnore(newArticles)
-                "Added $title (${newArticles.size} articles)"
+                rebuildStoryClusters()
+                "Subscribed to $title (${newArticles.size} articles)"
             }
         }
 
@@ -187,62 +205,79 @@ class CalmReadRepository(
         db.feedDao().deleteById(feedId)
     }
 
-    suspend fun refreshAllFeeds(): Result<Int> = withContext(Dispatchers.IO) {
-        val feeds = db.feedDao().getAll()
-        var totalFetched = 0
-        var successes = 0
-        for (feed in feeds) {
-            val result = rssParser.fetchAndParse(feed.url)
-            if (result.isSuccess) {
-                successes++
-                val data = result.getOrThrow()
-                val mapped = data.items.map { item ->
-                    val words = item.paragraphs.sumOf { it.split(" ").size }
-                    ArticleEntity(
-                        id = item.id,
-                        storyClusterId = null,
-                        feedId = feed.id,
-                        sourceName = feed.title,
-                        sourceAccentHex = feed.badgeColorHex,
-                        title = item.title,
-                        titleHi = null,
-                        subtitle = item.subtitle,
-                        author = item.author,
-                        url = item.url,
-                        publishedAt = item.publishedAt,
-                        readingMinutes = (words / 180).coerceAtLeast(1),
-                        tagsJoined = Encoding.join(item.tags.ifEmpty { listOf("News") }),
-                        folderId = feed.folderId,
-                        quickTakeJoined = Encoding.join(buildQuickTake(item.paragraphs, item.subtitle)),
-                        paragraphsEncoded = Encoding.join(item.paragraphs),
-                        translationsHiEncoded = "",
-                        coverPaletteHex = feed.badgeColorHex,
-                        isRead = false,
-                        isSaved = false,
-                        isOfflineReady = true
-                    )
-                }
-                db.articleDao().insertAllIgnore(mapped)
-                db.feedDao().updateSyncedAt(feed.id, System.currentTimeMillis())
-                totalFetched += mapped.size
-            }
+    suspend fun refreshEnabledFeeds(pruneDays: Int = 14): Result<Int> = withContext(Dispatchers.IO) {
+        val enabledFeeds = db.feedDao().getEnabled()
+        if (enabledFeeds.isEmpty()) {
+            return@withContext Result.failure(Exception("All RSS feeds are paused. Enable one in Settings → Manage RSS Feeds."))
         }
-        if (successes == 0 && feeds.isNotEmpty()) {
-            Result.failure(Exception("Could not reach feeds right now. Showing offline stories."))
+
+        val now = System.currentTimeMillis()
+        val outcomes = coroutineScope {
+            enabledFeeds.map { feed ->
+                async {
+                    val result = rssParser.fetchAndParse(feed.url, allowAutoDiscovery = false)
+                    if (result.isSuccess) {
+                        val data = result.getOrThrow()
+                        val mapped = data.items.map { item ->
+                            itemToEntity(
+                                item = item,
+                                feedId = feed.id,
+                                sourceName = feed.title,
+                                accentHex = feed.badgeColorHex,
+                                folderId = feed.folderId,
+                                isResearch = feed.isResearchSource
+                            )
+                        }
+                        db.articleDao().insertAllIgnore(mapped)
+                        db.feedDao().markSyncSuccess(feed.id, now)
+                        mapped.size
+                    } else {
+                        val err = result.exceptionOrNull()?.message ?: "Unable to reach feed"
+                        db.feedDao().markSyncError(feed.id, err.take(80))
+                        -1
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val successes = outcomes.count { it >= 0 }
+        val total = outcomes.filter { it >= 0 }.sum()
+        if (successes > 0) {
+            val cutoff = now - pruneDays * 24L * 3_600_000L
+            db.articleDao().pruneOlderThan(cutoff)
+            rebuildStoryClusters()
+        }
+
+        if (successes == 0) {
+            Result.failure(Exception("Could not reach feeds. Showing cached stories."))
         } else {
-            Result.success(totalFetched)
+            Result.success(total)
+        }
+    }
+
+    private suspend fun rebuildStoryClusters() {
+        val recent = db.articleDao().getRecent()
+        val result = StoryClusterer.cluster(recent)
+        db.storyClusterDao().clearAll()
+        if (result.clusters.isNotEmpty()) {
+            db.storyClusterDao().upsertAll(result.clusters)
+        }
+        result.assignments.forEach { (articleId, clusterId) ->
+            db.articleDao().setClusterId(articleId, clusterId)
         }
     }
 
     suspend fun fetchFullReadableArticle(article: Article): Result<Article> = withContext(Dispatchers.IO) {
-        if (article.url.contains("example.com")) {
+        if (article.isResearchPaper && article.url.contains("arxiv.org")) {
+            // arXiv RSS abstracts are already clean complete summaries!
             return@withContext Result.success(article)
         }
         articleExtractor.extractParagraphs(article.url).map { paragraphs ->
             val entity = db.articleDao().getById(article.id) ?: return@map article
+            val words = paragraphs.sumOf { it.split(" ").size }
             val updated = entity.copy(
                 paragraphsEncoded = Encoding.join(paragraphs),
-                readingMinutes = (paragraphs.sumOf { it.split(" ").size } / 180).coerceAtLeast(1),
+                readingMinutes = (words / 180).coerceAtLeast(1),
                 quickTakeJoined = Encoding.join(buildQuickTake(paragraphs, article.subtitle))
             )
             db.articleDao().upsertAll(listOf(updated))
@@ -271,11 +306,77 @@ class CalmReadRepository(
         }
     }
 
+    suspend fun saveHighlight(
+        article: Article,
+        paragraphIndex: Int,
+        quoteText: String,
+        note: String
+    ) = withContext(Dispatchers.IO) {
+        val id = "${article.id}_p$paragraphIndex"
+        db.highlightDao().upsert(
+            HighlightEntity(
+                id = id,
+                articleId = article.id,
+                articleTitle = article.title,
+                sourceName = article.sourceName,
+                paragraphIndex = paragraphIndex,
+                quoteText = quoteText.trim(),
+                note = note.trim(),
+                createdAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteHighlight(highlightId: String) = withContext(Dispatchers.IO) {
+        db.highlightDao().deleteById(highlightId)
+    }
+
+    private fun itemToEntity(
+        item: com.calmread.app.data.network.ParsedRssArticle,
+        feedId: String,
+        sourceName: String,
+        accentHex: Long,
+        folderId: String,
+        isResearch: Boolean
+    ): ArticleEntity {
+        val words = item.paragraphs.sumOf { it.split(" ").size }
+        val defaultTag = when {
+            isResearch -> "Paper"
+            folderId == "business" -> "Business"
+            else -> "Tech"
+        }
+        return ArticleEntity(
+            id = item.id,
+            storyClusterId = null,
+            feedId = feedId,
+            sourceName = sourceName,
+            sourceAccentHex = accentHex,
+            title = item.title,
+            titleHi = null,
+            subtitle = item.subtitle,
+            author = item.author,
+            url = item.url,
+            imageUrl = item.imageUrl,
+            publishedAt = item.publishedAt,
+            readingMinutes = (words / 180).coerceAtLeast(1),
+            tagsJoined = Encoding.join(item.tags.ifEmpty { listOf(defaultTag) }),
+            folderId = folderId,
+            quickTakeJoined = Encoding.join(buildQuickTake(item.paragraphs, item.subtitle)),
+            paragraphsEncoded = Encoding.join(item.paragraphs),
+            translationsHiEncoded = "",
+            coverPaletteHex = accentHex,
+            isRead = false,
+            isSaved = false,
+            isOfflineReady = true,
+            isResearchPaper = isResearch
+        )
+    }
+
     private fun buildQuickTake(paragraphs: List<String>, fallbackSubtitle: String): List<String> {
-        val sentences = paragraphs.take(4)
+        val sentences = paragraphs.take(5)
             .flatMap { it.split(Regex("(?<=[.!?])\\s+")) }
             .map { it.trim() }
-            .filter { it.length in 35..170 }
+            .filter { it.length in 35..185 }
         return when {
             sentences.size >= 3 -> listOf(sentences.first(), sentences[sentences.size / 2], sentences.last()).distinct()
             sentences.isNotEmpty() -> sentences
@@ -304,6 +405,7 @@ class CalmReadRepository(
             subtitle = subtitle,
             author = author,
             url = url,
+            imageUrl = imageUrl,
             publishedAt = publishedAt,
             readingMinutes = readingMinutes,
             tags = Encoding.split(tagsJoined).filter { it.isNotBlank() },
@@ -313,18 +415,33 @@ class CalmReadRepository(
             coverPaletteHex = coverPaletteHex,
             isRead = isRead,
             isSaved = isSaved,
-            isOfflineReady = isOfflineReady
+            isOfflineReady = isOfflineReady,
+            isResearchPaper = isResearchPaper,
+            scrollIndex = scrollIndex,
+            scrollOffset = scrollOffset,
+            readProgress = readProgress
         )
     }
 
+    private fun HighlightEntity.toDomain(): Highlight = Highlight(
+        id = id,
+        articleId = articleId,
+        articleTitle = articleTitle,
+        sourceName = sourceName,
+        paragraphIndex = paragraphIndex,
+        quoteText = quoteText,
+        note = note,
+        createdAt = createdAt
+    )
+
     companion object {
         private val accentPalette = listOf(
-            0xFF3A5A78L,
-            0xFF3E6B5EL,
-            0xFF6B5344L,
+            0xFF2D5A4CL,
+            0xFF2F5575L,
+            0xFF6B4F43L,
             0xFF6D4C6BL,
             0xFF8A4B2AL,
-            0xFF2B4C6FL
+            0xFF3B6064L
         )
     }
 }

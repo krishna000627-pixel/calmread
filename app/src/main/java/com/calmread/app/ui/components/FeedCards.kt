@@ -1,5 +1,8 @@
 package com.calmread.app.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,13 +27,16 @@ import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,13 +54,17 @@ fun StoryClusterCard(
     modifier: Modifier = Modifier
 ) {
     val extras = LocalCalmReadExtras.current
+    val haptics = LocalCalmHaptics.current
     val shape = RoundedCornerShape(16.dp)
     val uniqueSources = cluster.articles.distinctBy { it.sourceName }.take(4)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onOpenTimeline() },
+            .clickable {
+                haptics?.tap()
+                onOpenTimeline()
+            },
         shape = shape,
         color = MaterialTheme.colorScheme.surface,
         border = calmCardBorder(),
@@ -100,10 +110,7 @@ fun StoryClusterCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
 
-            // Mini chronological thread preview (first 2 beats)
-            if (!compact) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -116,7 +123,10 @@ fun StoryClusterCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onOpenLatestArticle(article) },
+                                .clickable {
+                                    haptics?.tap()
+                                    onOpenLatestArticle(article)
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -162,10 +172,7 @@ fun StoryClusterCard(
                                     .offset(x = (index * 13).dp)
                                     .size(18.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (extras.isEInk) Color.Black
-                                        else Color(art.sourceAccentHex)
-                                    )
+                                    .background(if (extras.isEInk) Color.Black else Color(art.sourceAccentHex))
                                     .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -221,10 +228,20 @@ fun ArticleCardView(
     modifier: Modifier = Modifier
 ) {
     val extras = LocalCalmReadExtras.current
+    val haptics = LocalCalmHaptics.current
+    val saveScale by animateFloatAsState(
+        targetValue = if (article.isSaved) 1.12f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "save_bounce"
+    )
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onClick() },
+            .clickable {
+                haptics?.tap()
+                onClick()
+            },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = calmCardBorder(),
@@ -240,14 +257,20 @@ fun ArticleCardView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    SourceBadge(article.sourceName, article.sourceAccentHex)
+                    if (!article.isRead) {
+                        SourceBadge(article.sourceName, article.sourceAccentHex)
+                    }
                     Text(
                         text = article.sourceName,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = if (article.isRead) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "· ${formatRelativeTime(article.publishedAt)}",
@@ -287,12 +310,36 @@ fun ArticleCardView(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                EditorialThumb(
+                ArticleCoverImage(
+                    imageUrl = article.imageUrl,
                     sourceName = article.sourceName,
                     paletteHex = article.coverPaletteHex,
-                    width = 72.dp,
-                    height = 72.dp
+                    width = 76.dp,
+                    height = 76.dp
                 )
+            }
+
+            if (article.readProgress in 0.08f..0.95f) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { article.readProgress },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = extras.hairline.copy(alpha = 0.5f)
+                    )
+                    Text(
+                        text = "${(article.readProgress * 100).toInt()}% read",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             Row(
@@ -301,13 +348,19 @@ fun ArticleCardView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    article.tags.take(2).forEach { TagPill(it) }
-                    if (!article.titleHi.isNullOrBlank()) {
-                        TagPill("EN ↔ HI")
+                    if (article.isResearchPaper) {
+                        TagPill("PAPER", emphasized = true)
                     }
+                    article.tags.take(if (article.isResearchPaper) 1 else 2).forEach { TagPill(it) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onQuickTake, modifier = Modifier.size(34.dp)) {
+                    IconButton(
+                        onClick = {
+                            haptics?.tick()
+                            onQuickTake()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = "Quick Take",
@@ -315,11 +368,17 @@ fun ArticleCardView(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    IconButton(onClick = onToggleSave, modifier = Modifier.size(34.dp)) {
+                    IconButton(
+                        onClick = {
+                            haptics?.confirm()
+                            onToggleSave()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
                         Icon(
                             imageVector = if (article.isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
                             contentDescription = "Save article",
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(18.dp).scale(saveScale),
                             tint = if (article.isSaved) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -339,20 +398,25 @@ fun ArticleMagazineLeadCard(
     modifier: Modifier = Modifier
 ) {
     val extras = LocalCalmReadExtras.current
+    val haptics = LocalCalmHaptics.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onClick() },
+            .clickable {
+                haptics?.tap()
+                onClick()
+            },
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = calmCardBorder()
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EditorialThumb(
+            ArticleCoverImage(
+                imageUrl = article.imageUrl,
                 sourceName = article.sourceName,
                 paletteHex = article.coverPaletteHex,
                 width = 400.dp,
-                height = 140.dp,
+                height = 170.dp,
                 cornerRadius = 12.dp,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -366,6 +430,7 @@ fun ArticleMagazineLeadCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (article.isResearchPaper) TagPill("PAPER", emphasized = true)
             }
             Text(
                 text = article.title,
@@ -387,10 +452,13 @@ fun ArticleMagazineLeadCard(
                 Text(
                     text = "${article.readingMinutes} min read · ${article.author}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (extras.isEInk) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (extras.isEInk) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Row {
-                    IconButton(onClick = onQuickTake, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { haptics?.tick(); onQuickTake() }, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = "Quick Take",
@@ -398,7 +466,7 @@ fun ArticleMagazineLeadCard(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    IconButton(onClick = onToggleSave, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { haptics?.confirm(); onToggleSave() }, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = if (article.isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
                             contentDescription = "Save",
@@ -420,10 +488,14 @@ fun ArticleListRow(
     onToggleSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalCalmHaptics.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .clickable {
+                haptics?.tap()
+                onClick()
+            }
             .padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -433,7 +505,9 @@ fun ArticleListRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                SourceBadge(article.sourceName, article.sourceAccentHex)
+                if (!article.isRead) {
+                    SourceBadge(article.sourceName, article.sourceAccentHex)
+                }
                 Text(
                     text = "${article.sourceName} · ${formatRelativeTime(article.publishedAt)} · ${article.readingMinutes}m",
                     style = MaterialTheme.typography.labelMedium,
@@ -441,6 +515,7 @@ fun ArticleListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (article.isResearchPaper) TagPill("PAPER", emphasized = true)
             }
             Text(
                 text = article.title,
@@ -451,14 +526,15 @@ fun ArticleListRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        EditorialThumb(
+        ArticleCoverImage(
+            imageUrl = article.imageUrl,
             sourceName = article.sourceName,
             paletteHex = article.coverPaletteHex,
-            width = 50.dp,
-            height = 50.dp,
-            cornerRadius = 8.dp
+            width = 52.dp,
+            height = 52.dp,
+            cornerRadius = 9.dp
         )
-        IconButton(onClick = onToggleSave, modifier = Modifier.size(30.dp)) {
+        IconButton(onClick = { haptics?.confirm(); onToggleSave() }, modifier = Modifier.size(30.dp)) {
             Icon(
                 imageVector = if (article.isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
                 contentDescription = "Save",

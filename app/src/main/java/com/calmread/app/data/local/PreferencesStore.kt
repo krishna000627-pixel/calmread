@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.calmread.app.domain.model.FeedLayout
@@ -31,8 +32,11 @@ class PreferencesStore(private val context: Context) {
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
         val LINE_HEIGHT = floatPreferencesKey("line_height_multiplier")
         val MARGIN_DP = floatPreferencesKey("margin_horizontal_dp")
+        val TAP_TO_TRANSLATE = booleanPreferencesKey("tap_to_translate_enabled")
         val TRANSLATION_DIR = stringPreferencesKey("translation_direction")
         val SHOW_QUICK_TAKE_HINTS = booleanPreferencesKey("show_quick_take_hints")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val AUTO_PRUNE_DAYS = intPreferencesKey("auto_prune_days")
         val PINNED_FOLDER_ID = stringPreferencesKey("pinned_folder_id")
     }
 
@@ -56,12 +60,15 @@ class PreferencesStore(private val context: Context) {
             fontSizeSp = prefs[Keys.FONT_SIZE_SP] ?: 18f,
             lineHeightMultiplier = prefs[Keys.LINE_HEIGHT] ?: 1.65f,
             marginHorizontalDp = prefs[Keys.MARGIN_DP] ?: 22f,
+            tapToTranslateEnabled = prefs[Keys.TAP_TO_TRANSLATE] ?: true,
             translationDirection = runCatching {
                 TranslationDirection.valueOf(
                     prefs[Keys.TRANSLATION_DIR] ?: TranslationDirection.EN_TO_HI.name
                 )
             }.getOrDefault(TranslationDirection.EN_TO_HI),
             showQuickTakeHints = prefs[Keys.SHOW_QUICK_TAKE_HINTS] ?: true,
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            autoPruneDays = prefs[Keys.AUTO_PRUNE_DAYS] ?: 14,
             pinnedFolderId = prefs[Keys.PINNED_FOLDER_ID]
         )
     }
@@ -98,12 +105,24 @@ class PreferencesStore(private val context: Context) {
         context.calmReadDataStore.edit { it[Keys.MARGIN_DP] = marginDp.coerceIn(12f, 36f) }
     }
 
+    suspend fun setTapToTranslateEnabled(enabled: Boolean) {
+        context.calmReadDataStore.edit { it[Keys.TAP_TO_TRANSLATE] = enabled }
+    }
+
     suspend fun setTranslationDirection(direction: TranslationDirection) {
         context.calmReadDataStore.edit { it[Keys.TRANSLATION_DIR] = direction.name }
     }
 
     suspend fun setShowQuickTakeHints(show: Boolean) {
         context.calmReadDataStore.edit { it[Keys.SHOW_QUICK_TAKE_HINTS] = show }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.calmReadDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoPruneDays(days: Int) {
+        context.calmReadDataStore.edit { it[Keys.AUTO_PRUNE_DAYS] = days.coerceIn(7, 90) }
     }
 
     suspend fun setPinnedFolderId(folderId: String?) {

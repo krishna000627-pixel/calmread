@@ -74,7 +74,7 @@ fun FoldersScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 100.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 118.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
@@ -140,7 +140,7 @@ fun FoldersScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${folder.feedCount} feeds · ${folder.unreadCount} unread",
+                            text = "${folder.activeFeedCount}/${folder.feedCount} active · ${folder.unreadCount} unread",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -209,7 +209,8 @@ fun FoldersScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${feed.url.removePrefix("https://").removePrefix("http://")} · synced ${formatRelativeTime(feed.lastSyncedAt)}",
+                            text = if (feed.isEnabled) "${feed.url.removePrefix("https://").removePrefix("http://")} · synced ${formatRelativeTime(feed.lastSyncedAt)}"
+                            else "Paused · turn on in Settings → Manage RSS Feeds",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
