@@ -234,7 +234,7 @@ fun WebViewerScreen(
             )
 
             // Calm themed loading cover (prevents blinding white flash on open)
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = !pageReady,
                 enter = fadeIn(tween(120)),
                 exit = fadeOut(tween(if (isEInk) 0 else 260))
