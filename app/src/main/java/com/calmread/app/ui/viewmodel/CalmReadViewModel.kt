@@ -35,6 +35,8 @@ data class FeedFilterState(
     val folderId: String? = null,
     val tag: String? = null,
     val unreadOnly: Boolean = false,
+    val papersOnly: Boolean = false,
+    val todayOnly: Boolean = false,
     val query: String = ""
 )
 
@@ -114,15 +116,19 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
         prefs,
         filter
     ) { allArticles, allClusters, userPrefs, f ->
+        val nowMs = System.currentTimeMillis()
+        val last24hCutoff = nowMs - 24L * 3_600_000L
         val matchesFilter: (Article) -> Boolean = { a ->
             val okFolder = f.folderId == null || a.folderId == f.folderId
             val okTag = f.tag == null || a.tags.any { it.equals(f.tag, ignoreCase = true) }
             val okUnread = !f.unreadOnly || !a.isRead
+            val okPapers = !f.papersOnly || a.isResearchPaper
+            val okToday = !f.todayOnly || a.publishedAt >= last24hCutoff
             val okQuery = f.query.isBlank() ||
                 a.title.contains(f.query, ignoreCase = true) ||
                 a.subtitle.contains(f.query, ignoreCase = true) ||
                 a.sourceName.contains(f.query, ignoreCase = true)
-            okFolder && okTag && okUnread && okQuery
+            okFolder && okTag && okUnread && okPapers && okToday && okQuery
         }
 
         when (userPrefs.sortRule) {
@@ -181,6 +187,18 @@ class CalmReadViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleUnreadOnly() {
         _filter.value = _filter.value.copy(unreadOnly = !_filter.value.unreadOnly)
+    }
+
+    fun togglePapersOnly() {
+        _filter.value = _filter.value.copy(papersOnly = !_filter.value.papersOnly)
+    }
+
+    fun toggleTodayOnly() {
+        _filter.value = _filter.value.copy(todayOnly = !_filter.value.todayOnly)
+    }
+
+    fun clearQuickFilters() {
+        _filter.value = FeedFilterState(query = _filter.value.query)
     }
 
     fun setSearchQuery(query: String) {

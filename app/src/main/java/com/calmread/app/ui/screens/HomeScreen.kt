@@ -83,6 +83,7 @@ fun HomeScreen(
     isRefreshing: Boolean,
     hasSyncedOnce: Boolean,
     showDateMasthead: Boolean = true,
+    showTodayExtraChips: Boolean = true,
     onRefresh: () -> Unit,
     onOpenArticle: (Article) -> Unit,
     onOpenStory: (String) -> Unit,
@@ -91,6 +92,9 @@ fun HomeScreen(
     onSelectFolder: (String?) -> Unit,
     onSelectTag: (String?) -> Unit,
     onToggleUnread: () -> Unit,
+    onTogglePapers: () -> Unit,
+    onToggleToday: () -> Unit,
+    onClearQuickFilters: () -> Unit,
     onSearchChange: (String) -> Unit,
     onLayoutChange: (FeedLayout) -> Unit,
     onSortChange: (SortRule) -> Unit,
@@ -216,7 +220,9 @@ fun HomeScreen(
             )
         }
 
-        // Folder & Filter chip rail
+        // Minimal focused chip rail (no conflict with Folders tab!)
+        // - Today page:   All · Unread · Papers · Last 24h (4 chips)
+        // - Stories page: All · Unread (2 chips)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -225,13 +231,17 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val isAllSelected = filter.folderId == null &&
+                !filter.unreadOnly &&
+                !filter.papersOnly &&
+                !filter.todayOnly &&
+                filter.tag == null
+
             FilterChip(
-                selected = filter.folderId == null && !filter.unreadOnly && filter.tag == null,
+                selected = isAllSelected,
                 onClick = {
                     haptics?.tick()
-                    onSelectFolder(null)
-                    if (filter.unreadOnly) onToggleUnread()
-                    if (filter.tag != null) onSelectTag(null)
+                    onClearQuickFilters()
                 },
                 label = { Text("All") },
                 colors = FilterChipDefaults.filterChipColors(
@@ -242,23 +252,43 @@ fun HomeScreen(
             FilterChip(
                 selected = filter.unreadOnly,
                 onClick = { haptics?.tick(); onToggleUnread() },
-                label = { Text("Unread") }
+                label = { Text("Unread") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.primary
+                )
             )
-            folders.forEach { folder ->
+            if (showTodayExtraChips) {
                 FilterChip(
-                    selected = filter.folderId == folder.id,
-                    onClick = {
-                        haptics?.tick()
-                        onSelectFolder(if (filter.folderId == folder.id) null else folder.id)
-                    },
-                    label = { Text("${folder.iconEmoji} ${folder.name}") }
+                    selected = filter.papersOnly,
+                    onClick = { haptics?.tick(); onTogglePapers() },
+                    label = { Text("Papers") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+                FilterChip(
+                    selected = filter.todayOnly,
+                    onClick = { haptics?.tick(); onToggleToday() },
+                    label = { Text("Last 24h") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                    )
                 )
             }
-            tags.take(5).forEach { tag ->
+            // Only show a dismissible chip if user jumped here from a specific Folder
+            filter.folderId?.let { activeId ->
+                val folderName = folders.firstOrNull { it.id == activeId }?.name ?: activeId
                 FilterChip(
-                    selected = filter.tag == tag,
-                    onClick = { haptics?.tick(); onSelectTag(tag) },
-                    label = { Text("#$tag") }
+                    selected = true,
+                    onClick = { haptics?.tick(); onSelectFolder(null) },
+                    label = { Text("✕ $folderName") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
                 )
             }
         }
