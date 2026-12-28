@@ -22,11 +22,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.calmread.app.ui.theme.EditorialSerif
 import com.calmread.app.ui.theme.LocalCalmReadExtras
 import java.text.SimpleDateFormat
@@ -175,22 +178,19 @@ fun ArticleCoverImage(
             .then(if (extras.isEInk) Modifier.border(1.dp, Color.Black, shape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
+        MonogramTile(sourceName, paletteHex, width, height)
         if (!imageUrl.isNullOrBlank()) {
-            SubcomposeAsyncImage(
-                model = imageUrl,
+            val context = LocalContext.current
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(imageUrl)
+                    .crossfade(if (extras.isEInk) 0 else 160)
+                    .build(),
                 contentDescription = sourceName,
                 contentScale = ContentScale.Crop,
                 colorFilter = grayscaleFilter,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    Box(modifier = Modifier.fillMaxSize().background(rememberSkeletonBrush()))
-                },
-                error = {
-                    MonogramTile(sourceName, paletteHex, width, height)
-                }
+                modifier = Modifier.fillMaxSize()
             )
-        } else {
-            MonogramTile(sourceName, paletteHex, width, height)
         }
     }
 }

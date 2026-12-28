@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -367,18 +368,32 @@ fun HomeScreen(
                 }
 
                 else -> {
+                    // Single calm cross-fade on layout OR filter chip change (no per-item animateItem churn!)
+                    val filterKey = remember(
+                        prefs.feedLayout,
+                        filter.folderId,
+                        filter.unreadOnly,
+                        filter.papersOnly,
+                        filter.todayOnly,
+                        filter.tag
+                    ) {
+                        "${prefs.feedLayout.name}|${filter.folderId}|${filter.unreadOnly}|${filter.papersOnly}|${filter.todayOnly}|${filter.tag}"
+                    }
                     AnimatedContent(
-                        targetState = prefs.feedLayout,
+                        targetState = filterKey,
                         transitionSpec = {
                             if (extras.isEInk) {
                                 fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                             } else {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                fadeIn(tween(150)) togetherWith fadeOut(tween(100))
                             }
                         },
-                        label = "layout_swap"
-                    ) { currentLayout ->
+                        label = "feed_filter_swap"
+                    ) { _ ->
+                        val currentLayout = prefs.feedLayout
+                        val listState = rememberLazyListState()
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 start = 16.dp,
@@ -405,10 +420,9 @@ fun HomeScreen(
                                 items = items,
                                 key = { _, item -> item.stableKey }
                             ) { index, item ->
-                                val itemMod = if (extras.isEInk) Modifier else Modifier.animateItem()
                                 when (item) {
                                     is FeedItem.StoryCard -> {
-                                        Column(modifier = itemMod) {
+                                        Column {
                                             StoryClusterCard(
                                                 cluster = item.cluster,
                                                 onOpenTimeline = { onOpenStory(item.cluster.id) },
@@ -427,8 +441,7 @@ fun HomeScreen(
                                         SwipeableArticleContainer(
                                             isSaved = article.isSaved,
                                             onSwipeQuickTake = { onQuickTake(article) },
-                                            onSwipeToggleSave = { onToggleSave(article) },
-                                            modifier = itemMod
+                                            onSwipeToggleSave = { onToggleSave(article) }
                                         ) {
                                             when (currentLayout) {
                                                 FeedLayout.CARD -> ArticleCardView(
